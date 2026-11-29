@@ -2755,13 +2755,30 @@ instructions. Every other thread gets nothing from this.
 
 | Thread | Is given |
 | --- | --- |
-| a chosen Main (any project's), a thread marked as a project (`bb cow project`, or on the page), or a thread whose first message begins with the line `PROJECT BRIEF` | [rules/lead.md](../rules/lead.md): asking the person through `bb cow ask` |
+| a project, as `bb cow status --json` says `project: true`: a chosen Main (any project's), a thread marked as a project (`bb cow project`, or on the page), or a thread that has or has had threads under it, archived or not; and a thread whose first message begins with the line `PROJECT BRIEF` | [rules/lead.md](../rules/lead.md): asking the person through `bb cow ask` |
 | a thread whose first message begins with the line `WORKER BRIEF` | [rules/worker.md](../rules/worker.md): a worker's rules |
 
 A thread that is both, such as a worker later marked as a project, or
 chosen as Main, is given the rules for asking and **not** the worker
 rules, which say never to address the person. Taken off again (unmarked,
 or another Main chosen), it is given the worker rules again.
+
+One exception: a `WORKER BRIEF` thread that is not marked and is not a
+Main keeps the worker rules when it starts threads of its own. Status
+calls it a project, as it would any thread with threads under it, but a
+worker that starts helpers stays a worker for its rules; its line says
+`noLeadRules: "worker-brief"`. A plain thread that started threads and
+then archived them all is still a project, as status says, so it keeps the
+rules for asking; archiving its last helper changes nothing.
+
+The same definition decides both (`projectKind` in `src/tree.ts`): status's
+`project` and whether the thread is given the rules for asking. cow learns
+which thread is under which from the threads it reads a few seconds after
+it loads, from bb's event for each thread made after that, and from each
+listing it makes for `bb cow status` and the verbs. A hidden thread counts
+for neither, as the page does not list one. A thread moved under another
+with `bb thread update --parent-thread` is picked up the next time cow
+lists the threads, since bb sends no event for that.
 
 A **worker** here is a thread whose first message has, as its first
 non-empty line, exactly `WORKER BRIEF` (spaces around it aside, nothing
@@ -2784,7 +2801,9 @@ say so themselves, the brief and the repository's own instructions win on
 any point they disagree on.
 
 **A session keeps the instructions it started with.** bb resolves them
-when a provider session is made, so a thread that becomes a Main or is
+when a provider session is made, so a thread that becomes a project mid-session
+(it gains its first thread under it, is marked, or is chosen as Main) has
+the rules for asking from its next session. A thread that becomes a Main or is
 marked as a project *after* its first turn does not have the rules for
 asking on its next turn, though `bb cow status --json` already says
 `leadRules: true` for it. In a check on bb 0.50 with the Claude Code
@@ -2824,13 +2843,27 @@ a thread, its records go.
 | --- | --- | --- |
 | `workerRules` | on | give workers their rules. Off: no thread is given them, and no thread is recorded as a worker, as before 0.2.27. A worker started while it was off stays unrecorded when it is turned on again |
 | `workerRulesExtra` | empty | text added after the worker rules on this machine only, for what differs between machines |
-| `leadRules` | on | give a Main, a project and a `PROJECT BRIEF` thread the rules for asking. Off: no thread is given them, no thread is recorded for a `PROJECT BRIEF`, and a worker that is a Main or a project is given the worker rules, as in 0.2.28. A `PROJECT BRIEF` thread started while it was off stays unrecorded when it is turned on again |
+| `leadRules` | on | give every project (a Main, a marked thread, a thread with threads under it, but not an unmarked `WORKER BRIEF` thread) and a `PROJECT BRIEF` thread the rules for asking. Off: no thread is given them, no thread is recorded for a `PROJECT BRIEF`, and a worker that is a Main or a project is given the worker rules, as in 0.2.28. A `PROJECT BRIEF` thread started while it was off stays unrecorded when it is turned on again |
 | `leadRulesExtra` | empty | text added after the rules for asking on this machine only |
 
 **Seeing it.** `bb cow status --json` gives every line, Outside Main's too,
 `workerRules` and `leadRules`: true when cow gives that thread those rules
 now (at most one of the two is true). For a running session, that is what
 its next session gets: see above. The page shows nothing for it.
+
+A line with `project: true` and `leadRules: false` also carries
+`noLeadRules`, saying why:
+
+| `noLeadRules` | Means |
+| --- | --- |
+| `worker-brief` | it began with `WORKER BRIEF` and is not marked or a Main: it keeps the worker rules |
+| `setting-off` | the setting `leadRules` is off: no thread is given them |
+| `rules-unreadable` | cow could not read `rules/lead.md` when it loaded |
+
+A line outside Main has no `project`; it carries `noLeadRules` when it has
+threads under it and is not given the rules. A `PROJECT BRIEF` thread with
+nothing under it is the one line that can say `project: false` with
+`leadRules: true`.
 
 **Not a security boundary.** Anyone who can start a thread can begin its
 first message with either line, an agent included, so being a worker or a

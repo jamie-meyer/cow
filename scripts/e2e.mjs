@@ -166,7 +166,12 @@
 //                       cow it sees, and bb cow status --json is compared.
 //                       Then the rules for asking the person: a thread
 //                       whose first line is PROJECT BRIEF quotes them, a
-//                       worker and a plain thread cannot; a fixture made
+//                       worker and a plain thread cannot; a plain thread
+//                       that starts a thread of its own is a project in
+//                       bb cow status --json, is given them and quotes
+//                       them after bb thread clear, while a worker that starts
+//                       a helper keeps the worker rules and says why
+//                       (noLeadRules); a fixture made
 //                       the copy's Main for --project after its first turn
 //                       (by a signed call, put back after) and one marked
 //                       as a project are asked on their next turn, after
@@ -3045,9 +3050,44 @@ async function rulesChecks() {
     let lead = await leadLines();
     check(
       "bb cow status --json says which threads cow gave the rules for asking the person",
-      lead[ids.rproject] === true && lead[ids.rworker] === false && lead[ids.rplain] === false && lead[ids.rmain] === false && lead[ids.rlateproj] === false && status[ids.rproject] === false,
+      // rmain is no chosen Main, but it has threads under it: a project, so it is given them too.
+      lead[ids.rproject] === true && lead[ids.rworker] === false && lead[ids.rplain] === false && lead[ids.rmain] === true && lead[ids.rlateproj] === false && status[ids.rproject] === false,
       `leadRules ${named(lead)}; workerRules of rproject ${status[ids.rproject]}`,
     );
+
+    // A plain thread that starts a thread of its own is a project: status says so, and it is given the rules
+    // for asking the person; a worker that starts a helper is a project too, keeps the worker rules, and says why.
+    await make("rhead", { prompt: LATE, parent: ids.rmain, environment: plainDir });
+    await finalWords(ids.rhead);
+    await make("rheadkid", { prompt: QUIET, parent: ids.rhead, environment: plainDir });
+    await make("rworkerkid", { prompt: QUIET, parent: ids.rworker, environment: plainDir });
+    await finalWords(ids.rheadkid);
+    await finalWords(ids.rworkerkid);
+    const projectLines = async () => {
+      const report = JSON.parse((await cow("status", "--main", ids.rmain, "--json")).stdout);
+      const lines = [report.main, ...report.queue, ...report.threads, ...report.parked, ...report.settle, ...report.kept, ...report.archived];
+      return Object.fromEntries(lines.map((line) => [line.id, { project: line.project, leadRules: line.leadRules, workerRules: line.workerRules, noLeadRules: line.noLeadRules ?? null }]));
+    };
+    const heads = await projectLines();
+    check(
+      "a plain thread with a thread under it: bb cow status --json says project and leadRules, and no reason",
+      heads[ids.rhead]?.project === true && heads[ids.rhead]?.leadRules === true && heads[ids.rhead]?.noLeadRules === null,
+      JSON.stringify(heads[ids.rhead] ?? "(not listed)"),
+    );
+    check(
+      "a WORKER BRIEF thread with a helper: project, no leadRules, its workerRules kept, and noLeadRules says worker-brief",
+      heads[ids.rworker]?.project === true && heads[ids.rworker]?.leadRules === false && heads[ids.rworker]?.workerRules === true && heads[ids.rworker]?.noLeadRules === "worker-brief",
+      JSON.stringify(heads[ids.rworker] ?? "(not listed)"),
+    );
+    check(
+      "every line bb cow status --json calls a project is given the rules for asking the person, or says why not",
+      Object.values(heads).every((line) => line.project !== true || line.leadRules === true || line.noLeadRules !== null),
+      JSON.stringify(heads),
+    );
+    // The rules are given at the start of a session: the head has them from its next session, which bb thread clear starts.
+    await bb("thread", "clear", ids.rhead).catch((cause) => console.log(`  note: bb thread clear rhead: ${cause.stderr ?? cause}`));
+    const headSaid = await nextWords(ids.rhead, `Reply with exactly this line and nothing else:\n${MARKS.split("\n")[1]}`);
+    check("a plain thread that started a thread of its own quotes the copy's lead marker in its next session", quoted(headSaid, "lead"), markLine(headSaid, "lead"));
 
     // A thread that becomes a Main, and one marked as a project, after their first turn.
     await signer.must("main_choose", { projectId: PROJECT, threadId: ids.rlatemain });

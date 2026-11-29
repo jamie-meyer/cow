@@ -8,6 +8,7 @@ import { type LineState, STATE_LABEL, waitingSince } from "./state.ts";
 import { formatAge } from "./text.ts";
 import { type Line, type Overview, ROLLUP_ORDER, asideText, leftBehind, unread } from "./tree.ts";
 import { type StatusMerge, statusMergeText } from "./merge/text.ts";
+import type { NoLeadRules } from "./lead-rules.ts";
 
 /** How many lines of each section are given; the rest are counted. */
 export const STATUS_LIMITS = { threads: 80, parked: 30, settle: 40, kept: 30, archived: 20, automations: 40, outside: 40, queue: 20, text: 140 } as const;
@@ -42,6 +43,8 @@ export interface OutsideStatusLine {
   workerRules?: boolean;
   /** Whether cow gives this thread the rules for asking the person; absent when not looked up. */
   leadRules?: boolean;
+  /** For a thread with threads under it that is not given the rules for asking the person: why, as in StatusLine. */
+  noLeadRules?: NoLeadRules;
   title: string;
   /** Its bb project's name, when that is not Main's project; null when it is. */
   project: string | null;
@@ -93,8 +96,20 @@ export interface StatusLine {
   merge?: StatusMerge;
   /** Whether cow gives this thread the worker rules: its first message began with the line WORKER BRIEF, and the setting is on. Absent when not looked up. */
   workerRules?: boolean;
-  /** Whether cow gives this thread the rules for asking the person: it is a chosen Main, marked as a project, or its first message began with the line PROJECT BRIEF, and the setting is on. Absent when not looked up. */
+  /**
+   * Whether cow gives this thread the rules for asking the person: it is a
+   * project (`project` above, the same definition), or its first message
+   * began with the line PROJECT BRIEF, and the setting is on; but not a
+   * thread that began with WORKER BRIEF and is not marked. Absent when not looked up.
+   */
   leadRules?: boolean;
+  /**
+   * Set only on a line with `project: true` and `leadRules: false`: why.
+   * "worker-brief": it began with WORKER BRIEF and is not marked, so it keeps
+   * the worker rules; "setting-off": the leadRules setting is off;
+   * "rules-unreadable": rules/lead.md could not be read.
+   */
+  noLeadRules?: NoLeadRules;
 }
 
 /** Which lines' merge-readiness is looked at: open threads that have finished a turn, not Main. */
@@ -121,9 +136,18 @@ export function withWatch<T extends StatusReport>(report: T, marks: Readonly<Rec
   return { ...report, main: marked(report.main), queue: report.queue.map(marked), threads: report.threads.map(marked), parked: report.parked.map(marked), settle: report.settle.map(marked), kept: report.kept.map(marked), archived: report.archived.map(marked) };
 }
 
-/** The same report with each line, Outside Main's too, saying whether cow gives its thread the worker rules, and the rules for asking the person when that is looked up. */
-export function withWorkerRules<T extends StatusReport>(report: T, gave: (threadId: string) => boolean, lead?: (threadId: string) => boolean): T {
-  const told = <L extends { id: string }>(line: L): L => ({ ...line, workerRules: gave(line.id), ...(lead ? { leadRules: lead(line.id) } : {}) });
+/**
+ * The same report with each line, Outside Main's too, saying whether cow
+ * gives its thread the worker rules, and the rules for asking the person when
+ * that is looked up; and, on a project not given those, why.
+ */
+export function withWorkerRules<T extends StatusReport>(report: T, gave: (threadId: string) => boolean, lead?: (threadId: string) => boolean, whyNot?: (threadId: string) => NoLeadRules | null): T {
+  const told = <L extends { id: string; project?: unknown }>(line: L): L => {
+    const leadRules = lead ? lead(line.id) : undefined;
+    // A line under Main says `project`; one outside it says only how many threads are under it, and the store's facts decide.
+    const why = lead && leadRules === false && line.project !== false ? (whyNot?.(line.id) ?? null) : null;
+    return { ...line, workerRules: gave(line.id), ...(leadRules === undefined ? {} : { leadRules }), ...(why === null ? {} : { noLeadRules: why }) };
+  };
   return { ...report, main: told(report.main), queue: report.queue.map(told), threads: report.threads.map(told), parked: report.parked.map(told), settle: report.settle.map(told), kept: report.kept.map(told), archived: report.archived.map(told), outside: report.outside.map(told) };
 }
 

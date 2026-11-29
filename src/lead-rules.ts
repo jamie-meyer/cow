@@ -1,18 +1,24 @@
-// Lead rules: the threads that talk with the person (a chosen Main, a thread
-// marked as a project, a thread whose first message begins with the line
-// `PROJECT BRIEF`) are given the text of rules/lead.md as part of their
-// instructions, and not the worker rules, which say never to address the
-// person.
+// Lead rules: the threads that talk with the person are given the text of
+// rules/lead.md as part of their instructions, and not the worker rules,
+// which say never to address the person. They are every project, as
+// projectKind in tree.ts says (a chosen Main, a thread marked as a project,
+// a thread that has or has had threads under it), and a thread whose first
+// message begins with the line `PROJECT BRIEF`; but not a thread whose first
+// message began with `WORKER BRIEF` and is not marked: a worker that starts
+// helpers stays a worker for its rules.
 //
-// The instructions callback is synchronous, so the three facts are held in
+// The instructions callback is synchronous, so the facts are held in
 // memory: the Mains from cow's own stored state, set when it loads and each
 // time a Main is chosen; the project marks mirrored in cow's storage each
 // time one is set or taken off, with the marks made before this existed
 // found once by reading the threads; the PROJECT BRIEF threads recorded when
-// their first message is dispatched, as workers are. Only text is given:
-// nothing here enforces anything. The whole piece is this file, the rule
+// their first message is dispatched, as workers are; which thread is under
+// which, read from the threads once when cow loads, from bb's event for each
+// thread made after, and from every listing of status and the verbs. Only
+// text is given: nothing here enforces anything. The whole piece is this file, the rule
 // file and a few lines in server.ts; the leadRules setting turns it off.
 import type { Kv } from "./kv.ts";
+import { isProject, projectKind } from "./tree.ts";
 import { type DispatchFacts, type WorkerRules, type WorkerSettings, firstLineIs, rulesWith } from "./worker-rules.ts";
 
 /** The line that makes a thread one that talks with the person, alone on the first non-empty line of its first message. */
@@ -23,12 +29,50 @@ const PROJECT_PREFIX = "lead-rules:project:";
 /** Whether this message's first non-empty line is exactly `PROJECT BRIEF` (surrounding spaces aside). */
 export const isProjectBrief = (text: string): boolean => firstLineIs(text, PROJECT_LINE);
 
+/** What the store knows of one thread, for the lead rules. */
+export interface LeadFacts {
+  main: boolean;
+  marked: boolean;
+  /** It has or has had threads under it. */
+  head: boolean;
+  /** Its first message began with the line PROJECT BRIEF. */
+  projectBrief: boolean;
+}
+
+/** A thread as bb lists it: enough to know what it is under. */
+export interface Placed {
+  id: string;
+  parentThreadId: string | null;
+  visibility?: string;
+}
+
+/**
+ * Whether a thread is given the lead rules, the settings and the rule file
+ * aside: a Main, a marked thread or a PROJECT BRIEF thread always; any other
+ * project, as projectKind says, unless it started with WORKER BRIEF.
+ */
+export function leadFor(facts: LeadFacts, workerBrief: boolean): boolean {
+  if (facts.main || facts.marked || facts.projectBrief) return true;
+  return projectKind(facts) !== null && !workerBrief;
+}
+
+/** Why a project is not given the lead rules, in `bb cow status --json`'s `noLeadRules`. */
+export type NoLeadRules = "setting-off" | "rules-unreadable" | "worker-brief";
+
 /** Which threads talk with the person, held in memory for the synchronous callback. */
 export interface LeadStore {
   /** Read the recorded briefs and the mirrored project marks. */
   load(): Promise<void>;
   /** Whether this thread is a Main, marked as a project, or started with a project brief. */
   has(threadId: string): boolean;
+  /** Everything known of this thread that decides its lead rules. */
+  facts(threadId: string): LeadFacts;
+  /**
+   * Threads as bb lists them, or one bb just made: each visible one with a
+   * parent makes that parent a head, as the page's listing would. A thread
+   * forgotten as deleted is not taken back from an older listing.
+   */
+  placed(threads: Iterable<Placed>): void;
   /** The chosen Mains, all projects': replaces those known before. */
   setMains(threadIds: Iterable<string>): void;
   recordBrief(threadId: string, at: number): Promise<void>;
@@ -52,12 +96,36 @@ export function createLeadStore(kv: Kv): LeadStore {
   /** For each thread whose mark changed, the count at that change. */
   const changedAt = new Map<string, number>();
   let count = 0;
+  /** For each thread under another, its parent; and the threads under each parent. */
+  const parentOf = new Map<string, string>();
+  const childrenOf = new Map<string, Set<string>>();
+  const deleted = new Set<string>();
+  const unplace = (threadId: string) => {
+    const parent = parentOf.get(threadId);
+    if (parent === undefined) return;
+    parentOf.delete(threadId);
+    const siblings = childrenOf.get(parent);
+    siblings?.delete(threadId);
+    if (siblings?.size === 0) childrenOf.delete(parent);
+  };
   return {
     async load() {
       for (const key of await kv.list(BRIEF_PREFIX)) briefs.add(key.slice(BRIEF_PREFIX.length));
       for (const key of await kv.list(PROJECT_PREFIX)) projects.add(key.slice(PROJECT_PREFIX.length));
     },
     has: (threadId) => mains.has(threadId) || projects.has(threadId) || briefs.has(threadId),
+    facts: (threadId) => ({ main: mains.has(threadId), marked: projects.has(threadId), head: childrenOf.has(threadId), projectBrief: briefs.has(threadId) }),
+    placed(threads) {
+      for (const thread of threads) {
+        if (deleted.has(thread.id) || thread.visibility === "hidden" || thread.parentThreadId === null) continue;
+        if (parentOf.get(thread.id) === thread.parentThreadId) continue;
+        unplace(thread.id);
+        parentOf.set(thread.id, thread.parentThreadId);
+        const siblings = childrenOf.get(thread.parentThreadId);
+        if (siblings) siblings.add(thread.id);
+        else childrenOf.set(thread.parentThreadId, new Set([thread.id]));
+      }
+    },
     setMains(threadIds) {
       mains = new Set(threadIds);
     },
@@ -86,6 +154,9 @@ export function createLeadStore(kv: Kv): LeadStore {
       }
     },
     async forget(threadId) {
+      deleted.add(threadId);
+      unplace(threadId);
+      childrenOf.delete(threadId);
       briefs.delete(threadId);
       projects.delete(threadId);
       await kv.delete(`${BRIEF_PREFIX}${threadId}`);
@@ -102,13 +173,24 @@ export interface LeadRulesDeps {
   settings: () => WorkerSettings;
   now: () => number;
   warn: (text: string) => void;
+  /** Whether this thread's first message began with WORKER BRIEF. Absent: none did. */
+  workerBrief?: (threadId: string) => boolean;
 }
 
 export function createLeadRules(deps: LeadRulesDeps) {
-  const gave = (threadId: string): boolean => deps.settings().enabled && deps.rules !== null && deps.store.has(threadId);
+  const workerBrief = deps.workerBrief ?? (() => false);
+  const gave = (threadId: string): boolean => deps.settings().enabled && deps.rules !== null && leadFor(deps.store.facts(threadId), workerBrief(threadId));
   return {
     /** Whether cow gives this thread the lead rules. */
     gave,
+    /** For a project, or a PROJECT BRIEF thread, that is not given the lead rules: why. Null for any other thread. */
+    whyNot(threadId: string): NoLeadRules | null {
+      const facts = deps.store.facts(threadId);
+      if (!isProject(facts) && !facts.projectBrief) return null;
+      if (!deps.settings().enabled) return "setting-off";
+      if (deps.rules === null) return "rules-unreadable";
+      return leadFor(facts, workerBrief(threadId)) ? null : "worker-brief";
+    },
     instructions(threadId: string): string | null {
       return gave(threadId) ? rulesWith(deps.rules!, deps.settings().extra) : null;
     },
@@ -143,9 +225,18 @@ export function createRules(lead: LeadRules, worker: WorkerRules) {
       return false;
     }
   };
+  const whyNot = (threadId: string): NoLeadRules | null => {
+    try {
+      return lead.whyNot(threadId);
+    } catch {
+      return null;
+    }
+  };
   return {
     instructions: (threadId: string): string | null => (leadGave(threadId) ? lead.instructions(threadId) : worker.instructions(threadId)),
     lead: leadGave,
+    /** Why a project is not given the lead rules; null when it is, or is no project. */
+    whyNotLead: whyNot,
     worker: (threadId: string): boolean => !leadGave(threadId) && worker.gave(threadId),
     /** Both hooks see every message; the answer is always proceed. */
     async dispatch(facts: DispatchFacts): Promise<{ action: "proceed" }> {

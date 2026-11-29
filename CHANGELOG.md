@@ -4,6 +4,36 @@ What changed for someone who uses cow. Versions are tags in this repository:
 `v0.2.1` is the commit `bb plugin install` gives you for a range that allows
 0.2.1.
 
+## 0.2.33
+
+A thread that is a project because it has threads under it gets the rules
+for asking you.
+
+- **What was wrong.** `bb cow status --json` said `project: true` for a
+  thread that had started threads of its own, and `leadRules: false` for
+  the same thread. Unless it was a Main, marked, or began with
+  `PROJECT BRIEF`, its agent got neither rule file: not the rules for
+  asking you, and, having started without `WORKER BRIEF`, not the worker
+  rules either.
+- **What it gets now.** Every project gets the rules for asking: a Main, a
+  marked thread, and a thread that has or has had threads under it. One
+  definition decides both what status calls a project and who is given
+  them, so the two agree. cow learns that a thread has threads under it
+  from bb's event for each new thread, from the threads it reads a few
+  seconds after it loads, and from each listing it makes for status and
+  the verbs. A thread whose helpers are all archived is still a project,
+  as status says, and keeps the rules. As before, a thread that becomes
+  one mid-session has them from its next session.
+- **A worker stays a worker.** A `WORKER BRIEF` thread that starts helpers
+  keeps the worker rules and is not given the rules for asking, unless it
+  is marked or chosen as Main.
+- **What you see.** In `bb cow status --json`, a line with
+  `project: true` and `leadRules: false` says why in `noLeadRules`:
+  `worker-brief`, `setting-off` (the `leadRules` setting) or
+  `rules-unreadable` (`rules/lead.md`). Mains, marked threads and
+  `PROJECT BRIEF` threads are given the rules as before, and the
+  `leadRules` setting still turns it all off.
+
 ## 0.2.32
 
 A request for a capability that ends without one says so.

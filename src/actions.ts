@@ -4,7 +4,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { type Ask, asksByThread } from "./asks/ask.ts";
 import type { BriefMark } from "./briefs/review.ts";
-import { type ThreadReader, listThreads, readActivity, toFacts } from "./activity.ts";
+import { type ThreadReader, listThreads as listAll, readActivity, toFacts } from "./activity.ts";
 import { parkNow, reparkNow } from "./park.ts";
 import { parsePickUp } from "./pickup.ts";
 import { waitNote } from "./waiting.ts";
@@ -190,8 +190,19 @@ export function createActions(
   costing?: Costing,
   /** Told each time a project mark is set or taken off, once it is written. */
   onProject?: (threadId: string, marked: boolean) => void,
+  /** Told the threads each time they are listed, as they are listed: which thread is under which. */
+  onListed?: (threads: readonly ThreadFacts[]) => void,
 ): Actions {
   const reader: ThreadReader = bb.sdk.threads;
+  const listThreads = async (from: ThreadReader) => {
+    const listed = await listAll(from);
+    try {
+      onListed?.(listed.threads);
+    } catch {
+      // Only told: a listing is never failed by it.
+    }
+    return listed;
+  };
 
   const notes = async (threadIds: readonly string[]): Promise<Notes> => {
     const found: Notes = { parks: {}, archives: {}, dismissals: {}, nexts: {}, todos: {}, seen: {}, projects: {}, waits: {}, keeps: {} };

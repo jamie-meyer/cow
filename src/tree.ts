@@ -190,6 +190,24 @@ export function workerShaped(threads: readonly ThreadFacts[], target: ThreadFact
   return !threads.some((thread) => thread.parentThreadId === target.id && thread.archivedAt === null);
 }
 
+/** The facts that make a thread a project, wherever that is asked: the page and status, and the rules cow gives a thread. */
+export interface ProjectFacts {
+  /** It is marked as a project, by the person or an agent. */
+  marked: boolean;
+  /** It has or has had threads under it, archived or not. */
+  head: boolean;
+}
+
+/**
+ * The one definition of a project other than Main: "marked", or a "head"
+ * with threads under it now or before; null when it is neither. A line's
+ * `project`, status's `project` and the lead rules are all this.
+ */
+export const projectKind = (facts: ProjectFacts): "marked" | "head" | null => (facts.marked ? "marked" : facts.head ? "head" : null);
+
+/** Whether a thread is a project: a Main, or what projectKind says. */
+export const isProject = (facts: ProjectFacts & { main: boolean }): boolean => facts.main || projectKind(facts) !== null;
+
 /**
  * The projects among `threads`: Main, every thread that has or has had
  * threads under it, and every thread marked as one. A project's replies are
@@ -297,7 +315,7 @@ export function buildOverview(
     rollup: node.under > 0 && !setAside(node.derived.state) ? node.rollup : null,
     unseenUnder: 0,
     note: node.thread.archivedAt === null ? plans.note(node.thread.id) : null,
-    project: plans.marked?.(node.thread.id) ? "marked" : node.kids.length > 0 ? "head" : null,
+    project: projectKind({ marked: plans.marked?.(node.thread.id) === true, head: node.kids.length > 0 }),
     worker: node.thread.parentThreadId !== null && !plans.marked?.(node.thread.id) && !node.kids.some((kid) => kid.thread.archivedAt === null),
     ...(node.stays ? { stays: true as const } : {}),
   });

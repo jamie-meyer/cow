@@ -26,7 +26,7 @@ import { capCommands } from "./src/caps/cli.ts";
 import { automationRunCommands, cowCli } from "./src/cli.ts";
 import { createWorkerRules, createWorkerStore, readRules } from "./src/worker-rules.ts";
 import { createLeadRules, createLeadStore, createRules } from "./src/lead-rules.ts";
-import { listThreads } from "./src/activity.ts";
+import { listThreads, toFacts } from "./src/activity.ts";
 import { AUTOMATION_RUNS_CHANGED, type StartedStore, createStartedStore } from "./src/automation-runs.ts";
 import {
   archiveNoteSchema,
@@ -198,14 +198,15 @@ export default async function plugin(bb: BbPluginApi) {
     now: Date.now,
     warn: (text) => bb.log.warn(text),
   });
-  // Lead rules: a chosen Main, a thread marked as a project and a thread whose first message begins with
-  // the line PROJECT BRIEF are given rules/lead.md instead of the worker rules. Text only, as above.
+  // Lead rules: every project (a chosen Main, a thread marked as one, a thread with threads under it) and a
+  // thread whose first message begins with the line PROJECT BRIEF are given rules/lead.md instead of the
+  // worker rules; a WORKER BRIEF thread that is not marked keeps the worker rules. Text only, as above.
   const leadSettings = bb.settings.define({
     leadRules: {
       type: "boolean",
       label: "Give the threads that talk with you their rules",
       description:
-        "A chosen Main, a thread marked as a project, and a thread whose first message begins with the line PROJECT BRIEF talk with you; their agents are given cow's rules for asking you (rules/lead.md) as part of their instructions, and not the worker rules. Off: no thread is given them, and no thread is recorded for a PROJECT BRIEF.",
+        "A chosen Main, a thread marked as a project, a thread with threads under it (unless it began with the line WORKER BRIEF), and a thread whose first message begins with the line PROJECT BRIEF talk with you; their agents are given cow's rules for asking you (rules/lead.md) as part of their instructions, and not the worker rules. Off: no thread is given them, and no thread is recorded for a PROJECT BRIEF.",
       default: true,
     },
     leadRulesExtra: {
@@ -231,6 +232,7 @@ export default async function plugin(bb: BbPluginApi) {
     settings: () => leadSettingsNow,
     now: Date.now,
     warn: (text) => bb.log.warn(text),
+    workerBrief: (threadId) => workerStore.has(threadId),
   });
   const rules = createRules(leadRules, workerRules);
   bb.agents.contributeInstructions(({ threadId }) => rules.instructions(threadId));
@@ -336,7 +338,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
   }, ledger, ledgers.costing, (threadId, marked) => {
     void leadStore.setProject(threadId, marked, Date.now()).catch((cause: unknown) => bb.log.warn(`could not mirror the project mark of ${threadId}: ${String(cause)}`));
-  });
+  }, (threads) => leadStore.placed(threads));
 
   const chooseMain = async (projectId: string, threadId: string | null): Promise<MainState> => {
       const state = await readState();
@@ -430,7 +432,7 @@ export default async function plugin(bb: BbPluginApi) {
     }, forgetDeleted: (remove) => ledgers.forgetDeleted(remove), usage: () => limits.report(true), watchMarks: async () => (await watch.check()).marks, mergeFacts: async (ids) => {
       const found = await merge.settled(ids, MERGE_WAIT_MS);
       return Object.fromEntries(Object.entries(found).map(([threadId, facts]) => [threadId, statusMerge(facts)]));
-    }, workerRules: rules.worker, leadRules: rules.lead }, attention, { ...capCommands(caps, attention.asks, titleOf), ...workspaceCommands(workspaces), ...automationRunCommands(startedStore) }, capabilityNames, bb.pluginId),
+    }, workerRules: rules.worker, leadRules: rules.lead, noLeadRules: rules.whyNotLead }, attention, { ...capCommands(caps, attention.asks, titleOf), ...workspaceCommands(workspaces), ...automationRunCommands(startedStore) }, capabilityNames, bb.pluginId),
   );
 
   // What cow keeps about a thread goes when bb deletes the thread; what was
@@ -441,11 +443,19 @@ export default async function plugin(bb: BbPluginApi) {
     void leadStore.forget(thread.id).catch(() => undefined);
     void actions.forget(thread.id).catch((cause: unknown) => bb.log.warn(`could not forget the deleted thread ${thread.id}: ${String(cause)}`));
   });
-  // Project marks made before cow mirrored them are found once, by reading the threads' own marks.
+  // A thread made under another makes that one a project, for its rules from its next session.
+  bb.events.on("thread.created", ({ thread }) => {
+    const facts = toFacts(thread);
+    if (facts) leadStore.placed([facts]);
+  });
+  // Project marks made before cow mirrored them, and which thread is under which, are found once by reading the threads.
   const findMarks = setTimeout(() => {
     const since = leadStore.changes();
     void listThreads(bb.sdk.threads)
-      .then(async ({ threads }) => leadStore.found(Object.keys((await actions.notes(threads.map((thread) => thread.id))).projects), since))
+      .then(async ({ threads }) => {
+        leadStore.placed(threads);
+        await leadStore.found(Object.keys((await actions.notes(threads.map((thread) => thread.id))).projects), since);
+      })
       .catch((cause: unknown) => bb.log.warn(`could not read which threads are marked as projects: ${String(cause)}`));
   }, 3000);
   bb.onDispose(() => clearTimeout(findMarks));

@@ -12,6 +12,7 @@ import { LIMITS } from "./state.ts";
 import { GROUPINGS, type Grouping, LABEL_RULE, OUTCOMES, OUTCOME_TEXT, type Outcome, isOutcome, labelOf, ledgerText, whoText } from "./ledger.ts";
 import { mergeCandidates, statusText, withCapabilities, withMerge, withWatch, withWorkerRules } from "./status.ts";
 import type { StatusMerge } from "./merge/text.ts";
+import type { NoLeadRules } from "./lead-rules.ts";
 import { type Spend, spendText } from "./spend.ts";
 import { MONTH_PATTERN, USAGE_GAPS_NOTE, tokensText } from "./usage.ts";
 import type { UsageReport } from "./limits-backend.ts";
@@ -37,6 +38,8 @@ export type CliActions = Pick<Actions, "archiveChecked" | "parkChecked" | "resum
     workerRules?: (threadId: string) => boolean;
     /** Whether cow gives this thread the rules for asking the person. */
     leadRules?: (threadId: string) => boolean;
+    /** Why a project is not given the rules for asking the person; null when it is. */
+    noLeadRules?: (threadId: string) => NoLeadRules | null;
   };
 
 const thread = { name: "thread", description: "The thread's id, such as thr_abc123", required: true } as const;
@@ -492,7 +495,8 @@ export function cowCli<Extra extends Record<string, ReturnType<typeof cliCommand
           "Outside Main is every open thread with no parent that is not Main or above it; one a plugin started is only counted. " +
           "A worker over a cap or caught by a stuck check has the mark beside its line (`watch` in --json); cow shows it and never stops it. " +
           "A thread that has finished a turn on a branch with commits of its own says how far it is ahead and behind its base, and whether a trial merge into it is clean or which files conflict (`merge` in --json); it is worked out read-only and never merges anything. " +
-          "In --json, every line says whether cow gives its thread the worker rules (`workerRules`) and the rules for asking the user (`leadRules`). " +
+          "In --json, every line says whether cow gives its thread the worker rules (`workerRules`) and the rules for asking the user (`leadRules`); " +
+          "a project not given the rules for asking the user says why in `noLeadRules`: `worker-brief`, `setting-off` or `rules-unreadable`. " +
           "To move one under Main, use `bb thread update <thread> --parent-thread <main> --parent-notifications stuck`.",
         options: {
           main: {
@@ -514,7 +518,7 @@ export function cowCli<Extra extends Record<string, ReturnType<typeof cliCommand
           // Whether each finished worker's branch still merges into its base: worked out read-only, at most a few seconds' wait.
           const merged = actions.mergeFacts ? withMerge(watched, await actions.mergeFacts(mergeCandidates(watched))) : watched;
           // Whether cow gives each thread the worker rules or the rules for asking the user: in --json only.
-          const report = actions.workerRules && input.options.json ? withWorkerRules(merged, actions.workerRules, actions.leadRules) : merged;
+          const report = actions.workerRules && input.options.json ? withWorkerRules(merged, actions.workerRules, actions.leadRules, actions.noLeadRules) : merged;
           return input.options.json
             ? { exitCode: 0, stdout: `${JSON.stringify({ ok: true, ...report })}\n` }
             : { exitCode: 0, stdout: statusText(report) + elsewhereText(attended?.asksElsewhere ?? 0) };

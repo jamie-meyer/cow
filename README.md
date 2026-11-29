@@ -295,13 +295,18 @@ briefs need not carry them, and they come to any machine with cow. The
 setting `workerRules` turns this off; `workerRulesExtra` adds a machine's
 own lines. It gives text and enforces nothing.
 
-**Rules for asking you.** The threads you talk with (a chosen Main, a
-thread marked as a project, and a thread whose first message begins with
-the line `PROJECT BRIEF`) get [rules/lead.md](rules/lead.md) instead: put
+**Rules for asking you.** The threads you talk with (every project: a
+chosen Main, a thread marked as one, and a thread that has or has had
+threads under it; and a thread whose first message begins with the line
+`PROJECT BRIEF`) get [rules/lead.md](rules/lead.md) instead. A
+`WORKER BRIEF` thread that starts helpers stays a worker and keeps the
+worker rules, unless it is marked. The rules get to a thread when its next
+session starts. They say: put
 everything that waits on you through `bb cow ask`, one decision per ask,
 and close an ask you answered in chat. So a thread with nothing open on
 the page really needs nothing from you. `leadRules` turns this off;
-`leadRulesExtra` adds a machine's own lines.
+`leadRulesExtra` adds a machine's own lines. In `bb cow status --json`, a
+project that does not get them says why in `noLeadRules`.
 
 **Asks.** A question an agent writes in prose scrolls away. `bb cow ask`
 records one question that stays in your queue until you answer it on the page
@@ -663,7 +668,8 @@ Three things cow does cause to be sent, all by bb, to a model provider:
   `rules/worker.md` and of the setting `workerRulesExtra`, so they reach
   that worker's provider with the rest of its instructions. The same goes
   for `rules/lead.md` and `leadRulesExtra` in the instructions of a Main, a
-  project and a `PROJECT BRIEF` thread.
+  project (one marked, or with threads under it) and a `PROJECT BRIEF`
+  thread.
 
 Installing and updating fetch from GitHub and the npm registry; bb does that,
 at your command, and cow's code is not running while it happens. On a bb that
