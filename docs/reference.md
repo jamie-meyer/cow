@@ -929,9 +929,17 @@ opens it raw, so the lines can be marked; `r` renders it. In rendered
 Markdown and in a diff the cursor moves over what is drawn (blocks, rows),
 and `}` `{` move half a page.
 
-An open file is read again every few seconds. When it has changed on disk
-the reader shows it as it is now, keeps its place, and marks the heading
-"changed".
+A file is read from disk each time it opens, never kept from an earlier
+read: closing it and opening it again, or going back to it with `q` from a
+file opened over it, reads it again. While it is open it is read again every
+4 seconds (an image or a file that is not text every 15), and at once when
+bb's window comes back into view or gets focus; a page in the background is
+not read. When it has changed on disk, in any way, its length and lines the
+same or not, the reader shows it as it is now in whichever view is showing
+(highlighted, plain, raw or rendered Markdown), keeps the cursor and the
+scroll where they were, and marks the heading "changed" with the time it was
+read: "as on disk at 14:02:31". A diff is a change from a chat's timeline as
+the thread made it, and is never replaced by the file as it is now.
 
 What it does not show: a file that is not text or an image says so, with its
 size, and offers `o` and `y`. A file of more than 6,000 lines is shown as

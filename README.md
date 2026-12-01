@@ -370,7 +370,10 @@ it in the window. Any plugin can add sections by offering one method,
 [The context card](docs/reference.md#the-context-card).
 
 **The reader, and links.** A file named in a chat, a brief or an ask opens
-over the page, read-only, with vim's keys for moving and searching. A link to
+over the page, read-only, with vim's keys for moving and searching. It shows
+the file as it is on disk: read when it opens, again every few seconds, and
+at once when bb's window comes back, with the time in its heading when it
+changed. A link to
 a thread in the chat opens that thread in the pane instead of bb's chat page;
 `Esc` goes back to the chat you came from.
 

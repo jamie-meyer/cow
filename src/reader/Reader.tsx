@@ -15,6 +15,7 @@ import { type FileRef, type LineRange, ROOT_LABEL, copyText, parseDocLink } from
 import { type Motion, ReaderKeys, moveCursor, scrollToShow } from "./move.ts";
 import { type Box, type Row, collectRows, matchBoxes, rowBox, rowLineNumber } from "./rows.ts";
 import { findMatches, firstMatch, stepMatch } from "./search.ts";
+import { Freshness, clockTime } from "./fresh.ts";
 import { jumpScroll, restingTop, scrollerOf } from "../scroll.ts";
 
 type Sdk = ReturnType<typeof useSdk>;
@@ -109,7 +110,8 @@ function Sheet({
   const [file, setFile] = useState<FileRef | null>(null);
   const [load, setLoad] = useState<Loaded | null>(null);
   const [error, setError] = useState("");
-  const [changed, setChanged] = useState(false);
+  /** When the file was last read again because it changed on disk. */
+  const [changed, setChanged] = useState<Date | null>(null);
   const [raw, setRaw] = useState<boolean | null>(entry.view?.raw ?? null);
   const [split, setSplit] = useState(entry.view?.split ?? false);
   const [cursor, setCursor] = useState(entry.view?.cursor ?? 0);
@@ -164,32 +166,29 @@ function Sheet({
   }, []);
 
   // The file as it is on disk now: read again while it is open, and shown when it differs.
+  // A page in the background is not read; the window coming back reads it at once.
   const sha = load && load.type !== "diff" && target.kind !== "text" ? load.sha : null;
   const pollMs = load?.type === "image" || load?.type === "binary" ? POLL_IMAGE_MS : POLL_MS;
   useEffect(() => {
     if (file === null || sha === null) return;
-    let reading = false;
-    const timer = setInterval(() => {
-      if (reading || document.visibilityState === "hidden") return;
-      reading = true;
-      source
-        .read(file)
-        .then(
-          (next) => {
-            if (next.type === "diff" || next.sha === sha) return;
-            // What is drawn is drawn again; the window stays where it was.
-            keepScroll.current = scrollRef.current ? restingTop(scrollRef.current) : null;
-            setLoad(next);
-            setChanged(true);
-          },
-          // A file that cannot be read for a moment keeps what is showing.
-          () => undefined,
-        )
-        .finally(() => {
-          reading = false;
-        });
-    }, pollMs);
-    return () => clearInterval(timer);
+    const watch = new Freshness(sha, () => source.read(file), (next) => {
+      // What is drawn is drawn again; the window stays where it was.
+      keepScroll.current = scrollRef.current ? restingTop(scrollRef.current) : null;
+      setLoad(next);
+      setChanged(new Date());
+    });
+    const check = () => {
+      if (document.visibilityState !== "hidden") watch.check();
+    };
+    const timer = setInterval(check, pollMs);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      watch.stop();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
   }, [file, sha, pollMs, source]);
 
   // ---- what is drawn ------------------------------------------------------
@@ -535,7 +534,7 @@ function Sheet({
       data-cow-reader-query={query || undefined}
       data-cow-reader-matches={active === "" ? undefined : found.matches.length}
       data-cow-reader-match={current === null ? undefined : current + 1}
-      data-cow-reader-changed={changed || undefined}
+      data-cow-reader-changed={changed ? "true" : undefined}
       data-cow-reader-copied={copied || undefined}
       data-cow-reader-view={mode === "diff" ? (split ? "split" : "unified") : undefined}
       data-cow-reader-searching={draft !== null || undefined}
@@ -562,9 +561,14 @@ function Sheet({
         {mode === "plain" ? <span>plain text: too long to highlight</span> : null}
         {load?.type === "text" && load.cut ? <span className="cow-err">only its start is shown: it is too long</span> : null}
         {changed ? (
-          <span className="cow-rd-changed" title="the file changed on disk while it was open; this is how it is now">
-            changed
-          </span>
+          <>
+            <span className="cow-rd-changed" title="the file changed on disk while it was open; this is how it is now">
+              changed
+            </span>
+            <span data-cow-reader-reloaded="" title="read again when it changed: an open file is checked every few seconds, and when the window comes back">
+              as on disk at {clockTime(changed)}
+            </span>
+          </>
         ) : null}
         {depth > 1 ? <span className="cow-sheet-what">{depth} files open · q goes back one</span> : null}
       </div>

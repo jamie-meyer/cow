@@ -4,6 +4,26 @@ What changed for someone who uses cow. Versions are tags in this repository:
 `v0.2.1` is the commit `bb plugin install` gives you for a range that allows
 0.2.1.
 
+## 0.2.34
+
+An open file in the reader is read again as soon as bb's window comes back.
+
+- **What was wrong.** The reader reads an open file again every 4 seconds,
+  but not while the page is in the background. Coming back to bb's window,
+  the reader went on showing the file as it was until the next of those
+  reads, up to 4 seconds later, with nothing to say so: a file an agent
+  rewrote meanwhile could be read, or copied, as it had been.
+- **What it does now.** The window coming back into view, or getting
+  focus, reads the file at once. A check asked for while a read is still
+  out is not dropped: the file is read again when that read ends, since it
+  may have started before the file changed. A read that comes back after
+  the file was closed is not used.
+- **What you see.** When the file changed, the heading says "changed" and
+  the time it was read: "as on disk at 14:02:31". The cursor and scroll
+  stay where they were, as before. Every view of a text file shows the new
+  text, raw or rendered, a change of length or only of line breaks alike.
+  No new timer: the 4-second read was there already.
+
 ## 0.2.33
 
 A thread that is a project because it has threads under it gets the rules

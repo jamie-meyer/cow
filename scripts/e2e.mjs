@@ -1196,6 +1196,9 @@ Never do anything else.`;
 
 /** The fixtures of the reader and project checks: a Main of their own, a group head with one member, and a thread with files. */
 const READING = ["pmain", "phead", "pkid", "reader"];
+/** The notes an ask offers as proof; its last paragraph is wrapped by hand, and the reader's checks rewrite it on disk. */
+const NOTES_WRAPPED = "A paragraph\nwrapped by hand\nat three places.";
+const notesText = (workspace, paragraph) => "# Notes\n\nSee [the proof](proof.txt) beside this file, and [where keys are read](" + join(workspace, "src/keys.ts") + ":62).\n\n- one\n- two\n\n" + paragraph + "\n";
 const PROOF_TEXT = "storage proof\nsecond line\nthird line\n";
 
 /** Puts back what the reader checks changed outside bb's threads. */
@@ -1224,7 +1227,7 @@ async function prepareReading(ids) {
   // A picture and a file that is neither text nor a picture, for what the reader does with each.
   writeFileSync(join(storage, "pixel.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSAMyCP8GywMNNAAAAAElFTkSuQmCC", "base64"));
   writeFileSync(join(storage, "blob.bin"), Buffer.from(Array.from({ length: 600 }, (_, i) => (i * 37 + (i % 7 === 0 ? 0 : 255 - i)) % 256)));
-  writeFileSync(join(storage, "notes.md"), "# Notes\n\nSee [the proof](proof.txt) beside this file, and [where keys are read](" + join(workspace, "src/keys.ts") + ":62).\n\n- one\n- two\n");
+  writeFileSync(join(storage, "notes.md"), notesText(workspace, NOTES_WRAPPED));
   // Every run starts with nothing marked, nothing asked, and every reply seen.
   for (const name of READING) {
     const id = ids[name];
@@ -1241,6 +1244,7 @@ async function prepareReading(ids) {
     await set("checkOnSubmit", before.checkOnSubmit);
     await set("checkerDiff", before.checkerDiff);
     writeFileSync(join(storage, "proof.txt"), PROOF_TEXT);
+    writeFileSync(join(storage, "notes.md"), notesText(workspace, NOTES_WRAPPED));
   };
   if ((await briefOf(ids.reader)) === null) {
     await set("checkOnSubmit", false);
@@ -1743,6 +1747,34 @@ async function readingChecks(page, ids, shot, chooseMain) {
   await page.key("q");
   await opened("notes.md", `${rd("Depth")} === "1"`);
   check("q goes back to the file before, with the cursor where it was left", (await page.eval(rdLine)) === notesLine && (await page.eval(rd("Kind"))) === "rendered", `${await page.eval(rdLine)} / ${notesLine}`);
+
+  // The file rewritten on disk while it is open: the reader shows the new text, raw and rendered.
+  const notesPath = join(storage, "notes.md");
+  const drawnLines = `[...(${reader}.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-line]") ?? [])].filter((el) => !el.closest("[data-gutter]")).map((el) => el.textContent)`;
+  await page.key("r");
+  await page.waitFor(`${rd("Kind")} === "raw" && ${drawnLines}.includes("at three places.")`, { label: "the notes raw" });
+  await page.key("j");
+  await page.key("j");
+  const oneLine = "A paragraph wrapped by hand at three places.";
+  // The same length, and other line breaks.
+  writeFileSync(notesPath, notesText(workspace, oneLine));
+  await page.waitFor(`${rd("Changed")} === "true" && ${drawnLines}.includes(${JSON.stringify(oneLine)})`, { label: "the notes rewritten, raw", timeout: 20_000 });
+  check(
+    "a file rewritten on disk with other line breaks and the same length is shown as it is now in the raw view, the heading saying when, the cursor where it was",
+    !(await page.eval(`${drawnLines}.includes("wrapped by hand")`)) &&
+      Number(await page.eval(rd("Lines"))) === notesText(workspace, oneLine).replace(/\n$/, "").split("\n").length &&
+      /^as on disk at \d\d:\d\d:\d\d$/.test(await page.eval(`${reader}.querySelector("[data-cow-reader-reloaded]")?.textContent ?? ""`)) &&
+      (await page.eval(rdLine)) === 3,
+    JSON.stringify(await page.eval(drawnLines)),
+  );
+  await page.key("r");
+  await page.waitFor(`${rd("Kind")} === "rendered"`, { label: "the notes rendered" });
+  const rewritten = "A paragraph written again, on one line.";
+  writeFileSync(notesPath, notesText(workspace, rewritten));
+  await page.waitFor(`(${reader}.querySelector("[data-markdown-preview]")?.textContent ?? "").includes(${JSON.stringify(rewritten)})`, { label: "the notes rewritten, rendered", timeout: 20_000 });
+  check("a file rewritten on disk is shown as it is now in the rendered view too", !(await page.eval(`${reader}.querySelector("[data-markdown-preview]").textContent.includes("three places")`)));
+  writeFileSync(notesPath, notesText(workspace, NOTES_WRAPPED));
+  await page.waitFor(`(${reader}.querySelector("[data-markdown-preview]")?.textContent ?? "").includes("at three places.")`, { label: "the notes as they were", timeout: 20_000 });
   await clickOn(`[...${reader}.querySelectorAll("a[href]")].find((a) => a.textContent.includes("where keys are read"))`, "the link to a line");
   await opened("src/keys.ts", `${rd("Depth")} === "2" && ${rdLine} === 62`);
   check("a link with a line, clicked inside a file, lands on its line in the file it names", (await page.eval(rd("Root"))) === "workspace" && (await page.eval(rd("Marked"))) === "62-62");
