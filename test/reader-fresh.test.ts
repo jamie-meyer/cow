@@ -125,3 +125,23 @@ test("opening a file reads it from bb every time: nothing of a file's content is
   // Same length, other line breaks: still newer.
   assert.equal(isNewer(before.type === "text" ? before.sha : null, after), true);
 });
+
+test("each version of a file has a name of its own for bb's viewer, ending as the file's name does", async () => {
+  const { viewerPath } = await import("../src/reader/kind.ts");
+  const shaA = "a".repeat(64);
+  const shaB = "b".repeat(64);
+  // A rewrite of the same length, the same path: another name.
+  assert.notEqual(viewerPath("docs/notes.md", shaA, "x\ny"), viewerPath("docs/notes.md", shaB, "x y"));
+  assert.equal(viewerPath("docs/notes.md", shaA, "x\ny"), `cow-reader/${shaA}/docs/notes.md`);
+  // The same text has the same name, so its highlighting is used again.
+  assert.equal(viewerPath("docs/notes.md", shaA, "x\ny"), viewerPath("docs/notes.md", shaA, "x\ny"));
+  // Two files with the same path under different roots, and different text: different names.
+  assert.notEqual(viewerPath("README.md", shaA, "one"), viewerPath("README.md", shaB, "two"));
+  // An absolute path stays under the folder; the end, which the viewer highlights by, is kept.
+  assert.equal(viewerPath("/w/src/a.ts", shaA, ""), `cow-reader/${shaA}/w/src/a.ts`);
+  assert.ok(viewerPath("src/a.test.ts", shaA, "").endsWith("/src/a.test.ts"));
+  // No sha: the text itself decides, so a same-length rewrite still gets a name of its own.
+  assert.notEqual(viewerPath("a.md", "", "A paragraph\nwrapped"), viewerPath("a.md", "", "A paragraph wrapped"));
+  assert.notEqual(viewerPath("a.md", "", "ab\ncd"), viewerPath("a.md", "", "ab cd"));
+  assert.equal(viewerPath("a.md", "", "ab\ncd"), viewerPath("a.md", "", "ab\ncd"));
+});

@@ -6,23 +6,32 @@ What changed for someone who uses cow. Versions are tags in this repository:
 
 ## 0.2.34
 
-An open file in the reader is read again as soon as bb's window comes back.
+The reader shows a file's text as it is now, even after a rewrite that
+keeps its length.
 
-- **What was wrong.** The reader reads an open file again every 4 seconds,
-  but not while the page is in the background. Coming back to bb's window,
-  the reader went on showing the file as it was until the next of those
-  reads, up to 4 seconds later, with nothing to say so: a file an agent
-  rewrote meanwhile could be read, or copied, as it had been.
-- **What it does now.** The window coming back into view, or getting
-  focus, reads the file at once. A check asked for while a read is still
-  out is not dropped: the file is read again when that read ends, since it
-  may have started before the file changed. A read that comes back after
-  the file was closed is not used.
+- **What was wrong.** bb's source viewer keeps the highlighting it made for
+  a file under the name it is given, for as long as bb runs, and uses it
+  again for any text given under that name. cow gave it the file's path.
+  So once a file had been drawn highlighted (code, or Markdown raw), a
+  later version of it was drawn with the new number of lines but the old
+  text on each of them: after it changed on disk while open, and after it
+  was closed and opened again. Joining a paragraph's hard-wrapped lines
+  showed the old lines, and copying gave the old text with its old line
+  breaks. Two different files at the same path under different roots (the
+  same README in two threads' workspaces) could show each other's text.
+  It has been so since 0.1.0. Plain text (over 6,000 lines) and diffs
+  are drawn without that cache, and were not affected.
+- **What it does now.** cow gives the viewer a name that holds the text's
+  sha256 in front of the path, and still ends as the file's name does, so
+  highlighting is the same. Every version of a file is drawn from its own
+  text.
+- **Coming back to bb's window.** An open file is read again every 4
+  seconds, but not while the page is in the background, and it then waited
+  for the next of those reads. Now the window coming back into view, or
+  getting focus, reads it at once. No new timer.
 - **What you see.** When the file changed, the heading says "changed" and
   the time it was read: "as on disk at 14:02:31". The cursor and scroll
-  stay where they were, as before. Every view of a text file shows the new
-  text, raw or rendered, a change of length or only of line breaks alike.
-  No new timer: the 4-second read was there already.
+  stay where they were, as before.
 
 ## 0.2.33
 

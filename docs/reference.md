@@ -938,8 +938,11 @@ not read. When it has changed on disk, in any way, its length and lines the
 same or not, the reader shows it as it is now in whichever view is showing
 (highlighted, plain, raw or rendered Markdown), keeps the cursor and the
 scroll where they were, and marks the heading "changed" with the time it was
-read: "as on disk at 14:02:31". A diff is a change from a chat's timeline as
-the thread made it, and is never replaced by the file as it is now.
+read: "as on disk at 14:02:31". bb's viewer keeps what it highlighted under
+the name it is given, so cow gives it a name for each version of the text
+(its sha256 in front of the path): it never draws a file with an earlier
+version's text. A diff is a change from a chat's timeline as the thread made
+it, and is never replaced by the file as it is now.
 
 What it does not show: a file that is not text or an image says so, with its
 size, and offers `o` and `y`. A file of more than 6,000 lines is shown as

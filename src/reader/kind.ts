@@ -78,3 +78,27 @@ export function toPatch(diff: string, path: string): Patch {
   const text = [...named, ...(hunked || body.length === 0 ? [] : [header]), ...body].join("\n") + "\n";
   return { text, before: side(before), after: side(after), added, removed };
 }
+
+/**
+ * The name cow gives bb's source viewer for a file's text. The viewer keeps
+ * what it highlighted under the name it is given, for as long as bb runs and
+ * whatever the text, so a file's own path would bring back the text it had
+ * when it was first drawn. The name holds the text's sha256 as a folder in
+ * front of the path: every version of a file has a name of its own, and the
+ * name still ends as the file's does, which is what the viewer highlights by.
+ * Without a sha, a hash of the text itself stands in.
+ */
+export function viewerPath(path: string, sha: string, content: string): string {
+  const version = /^[0-9a-f]{16,}$/i.test(sha) ? sha.toLowerCase() : `text-${content.length}-${fnv1a(content)}`;
+  return `cow-reader/${version}/${path.replace(/^\/+/, "")}`;
+}
+
+/** A 32-bit FNV-1a hash of a text's UTF-16 code units, in hex. */
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}

@@ -10,7 +10,7 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Markdown, experimental_Diff as Diff, experimental_SourceCode as SourceCode, experimental_copyToClipboard as copyToClipboard, type useSdk } from "@get-bb/plugin-sdk/app";
 import { FileSource, type Loaded, type OpenTarget } from "./files.ts";
-import { PLAIN_ABOVE, fileKind, formatSize, textLines } from "./kind.ts";
+import { PLAIN_ABOVE, fileKind, formatSize, textLines, viewerPath } from "./kind.ts";
 import { type FileRef, type LineRange, ROOT_LABEL, copyText, parseDocLink } from "./link.ts";
 import { type Motion, ReaderKeys, moveCursor, scrollToShow } from "./move.ts";
 import { type Box, type Row, collectRows, matchBoxes, rowBox, rowLineNumber } from "./rows.ts";
@@ -512,8 +512,9 @@ function Sheet({
       </pre>
     );
   } else {
-    // bb's viewer keeps what it drew for a path; a new key makes it draw the file as it is now.
-    body = <SourceCode key={load.sha} content={load.content} path={shownPath} overflow="wrap" />;
+    // bb's viewer keeps what it highlighted under the path it is given, across mounts and whatever
+    // the text: each version of the file is given a path of its own (see `viewerPath`).
+    body = <SourceCode key={load.sha} content={load.content} path={viewerPath(shownPath, load.sha, load.content)} overflow="wrap" />;
   }
 
   const shown = mode === "markdown" ? "rendered" : mode === "source" && kind === "markdown" ? "raw" : mode;

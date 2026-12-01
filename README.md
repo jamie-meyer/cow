@@ -373,7 +373,8 @@ it in the window. Any plugin can add sections by offering one method,
 over the page, read-only, with vim's keys for moving and searching. It shows
 the file as it is on disk: read when it opens, again every few seconds, and
 at once when bb's window comes back, with the time in its heading when it
-changed. A link to
+changed; each version is drawn from its own text, never from what bb's
+viewer kept of an earlier one. A link to
 a thread in the chat opens that thread in the pane instead of bb's chat page;
 `Esc` goes back to the chat you came from.
 

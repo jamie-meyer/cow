@@ -1783,6 +1783,25 @@ async function readingChecks(page, ids, shot, chooseMain) {
   await page.key("q");
   await closed();
   check("q from the first file returns to the ask's card, still open", (await page.eval(mode)) === "ask" && (await page.eval(`${card}?.dataset.cowAsk`)) === withProof.id);
+
+  // Closed, rewritten on disk with the same length and other line breaks, and opened again: bb's
+  // viewer must not bring back the text it highlighted for that path before.
+  const reflowed = "A paragraph wrapped\nby hand at three\nplaces.";
+  writeFileSync(notesPath, notesText(workspace, reflowed));
+  await hintTo(`(target, where) => where === "page" && target.startsWith("button:notes.md")`, "the proof file, again");
+  await opened("notes.md", `${rd("Kind")} === "rendered"`);
+  await page.key("r");
+  await page.waitFor(`${rd("Kind")} === "raw" && ${drawnLines}.length === ${notesText(workspace, reflowed).replace(/\n$/, "").split("\n").length}`, { label: "the notes raw, opened again" });
+  await sleep(1500);
+  const reopened = await page.eval(drawnLines);
+  check(
+    "a file closed, rewritten on disk with the same length, and opened again shows its new text in the raw view",
+    reopened.includes("A paragraph wrapped") && reopened.includes("by hand at three") && reopened.includes("places.") && !reopened.includes("wrapped by hand"),
+    JSON.stringify(reopened),
+  );
+  await page.key("q");
+  await closed();
+  writeFileSync(notesPath, notesText(workspace, NOTES_WRAPPED));
   await clickOn(`${card}.querySelector('[data-cow-ask-proof="pixel.png"]')`, "the picture");
   await page.waitFor(`${rdPath} === "pixel.png" && ${rd("Kind")} === "image" && ${reader}.querySelector("[data-cow-rd-image]")?.naturalWidth === 8`, { label: "the picture in the reader", timeout: 20_000 });
   check("a picture is shown as a picture, with its size in the heading", /\d+ B/.test(await page.eval(`${reader}.querySelector(".cow-rd-head").textContent`)));
