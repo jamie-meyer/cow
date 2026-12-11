@@ -48,6 +48,12 @@ export const PERSON_ACTIONS = [
    * does, or a new window could be opened on a tree that is not the person's.
    */
   "main_choose",
+  /**
+   * Answer an offer to let a thread take the place of a Main or a project
+   * (take it, or say it is only a reference), finish a move that stopped
+   * part-way, or take one back. It changes Main, the tree and two titles.
+   */
+  "place_decide",
   /** Delete one of bb's automations, through the automations plugin. Its past run threads stay; nothing undoes it. */
   "automation_delete",
   /** Say what a finished worker came to, for cow's ledger. What the person judges, no thread overwrites. */

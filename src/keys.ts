@@ -86,7 +86,7 @@ export const KEY_GROUPS: readonly { title: string; keys: readonly { keys: string
   {
     title: "Dealing with what waits on you",
     keys: [
-      { keys: "a", does: "answer the line's ask or question, grant or deny its permission request, or deal with a permission bb refused: digits choose, Enter confirms; an ask with more at stake is shown back first, or needs a word typed. A request or a refusal can be saved as a capability from its card. On a thread's request for a capability (its line says press a to allow or refuse), 1 allows it: the steps open at once and end in a confirmation; 2, then Enter, refuses it" },
+      { keys: "a", does: "answer the line's ask or question, grant or deny its permission request, or deal with a permission bb refused: digits choose, Enter confirms; an ask with more at stake is shown back first, or needs a word typed. A request or a refusal can be saved as a capability from its card. On a thread's request for a capability (its line says press a to allow or refuse), 1 allows it: the steps open at once and end in a confirmation; 2, then Enter, refuses it. On an offer to take a place, 1 takes it and 2 says it is only a reference; on one that stopped part-way, 1 finishes and 2 undoes" },
       { keys: "b", does: "open the line's brief over the page: what needs you first, the rest folded (l unfolds it). In it: j k move, l or Enter opens a claim's evidence, h closes it, a answers a judgement call, c runs the check again (y confirms), q or Esc closes" },
       { keys: "Space", does: "mark a reply as seen: the line stops waiting on you, and stays where it is, dimmed, until the page is reloaded; on a line to settle, or a project or Main marked with the unread dot, it is no longer unread; on a line whose request was decided outside cow, acknowledge that" },
       { keys: "w", does: "say the line is waiting on someone else: who or what, then a reminder (19 Nov, +3d, +2w) or nothing. On a waiting line, w clears it (y confirms); when its reminder comes, a keeps it waiting or takes it back" },
@@ -101,7 +101,7 @@ export const KEY_GROUPS: readonly { title: string; keys: readonly { keys: string
       { keys: "z", does: "keep a line that is not running: it goes to Kept, asks for nothing and reminds you of nothing, until it starts a turn. A few words or nothing, then Enter. On a kept line, z takes it off Kept" },
       { keys: "x", does: "stop a running turn (y confirms); on parked work that came back, drop it, with a reason; on a not-started item, remove it" },
       { keys: "A", does: "on a line in Outside Main, bring that thread under Main (y confirms): Main gets a short notice from bb and starts a turn, and the thread's notifications to Main are set to stuck, so it does not wake Main each time it finishes a turn" },
-      { keys: "u", does: "undo the last park, resume, archive, dismissal, mark as seen, project mark, wait, keep or move under Main (y confirms). A sent message, an answer, a decision and a stopped turn cannot be undone" },
+      { keys: "u", does: "undo the last park, resume, archive, dismissal, mark as seen, project mark, wait, keep, move under Main or taking a place (y confirms). A sent message, an answer, a decision and a stopped turn cannot be undone" },
       { keys: "P", does: "mark a line as a project, or unmark it: a project is never done; when quiet it reads idle and stays in the tree" },
       { keys: "J K", does: "move a not-started item down, up its list" },
     ],

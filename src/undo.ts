@@ -29,6 +29,12 @@ export type UndoEntry =
    */
   | { kind: "move"; threadId: string; title: string; before: MoveRecord; seen?: { before: Seen | null } }
   /**
+   * Took the place of another thread (`beforeTitle`, its title before), or
+   * finished doing so: undo is a signed call that the backend carries out
+   * from its record of every step.
+   */
+  | { kind: "place"; threadId: string; title: string; beforeId: string; beforeTitle: string; main: boolean }
+  /**
    * Archived; `dropped` when it was parked work, stopped and archived
    * together. bb archives a thread's descendants with it but brings back
    * only the thread asked for, so `under` lists the ones to bring back too.
@@ -70,6 +76,8 @@ export function undoText(entry: UndoEntry): string {
       return entry.before === null ? `undo marking ${name} as waiting: it reads as it did before` : `undo: ${name} waits on ${entry.before.on} again, as before`;
     case "move":
       return `undo bringing ${name} under Main: it goes back outside Main, with its sidebar section and its notifications as they were`;
+    case "place":
+      return `undo letting ${name} take the place of “${entry.beforeTitle}”: ${entry.main ? "Main, " : "the project mark, "}the parents, notifications and sections, and both titles go back as they were; a thread archived or deleted since is skipped`;
     case "dismiss":
       return `undo dismissing what bb refused ${name}: it reads as blocked again`;
     case "archive": {
@@ -91,5 +99,6 @@ export function undoShort(entry: UndoEntry): string {
   if (entry.kind === "project") return entry.before === null ? "undo project" : "undo unmark";
   if (entry.kind === "wait") return "undo wait";
   if (entry.kind === "move") return "undo move";
+  if (entry.kind === "place") return "undo take place";
   return entry.dropped ? "undo drop" : "undo archive";
 }

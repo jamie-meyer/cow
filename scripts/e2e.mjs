@@ -186,6 +186,21 @@
 //                       only noted.
 //                       --environment is not used. The folders, and the
 //                       environments bb makes for them, are removed after
+//   --only-place        only taking a place: its own fixtures, a stand-in
+//                       Main chosen for --project (put back after), a project
+//                       under it with two threads under that, one parked, and
+//                       an open ask. A thread the person starts with the line
+//                       Continue from @thread:<the project> quotes the copy's
+//                       lead marker and rules/offered.md on its first turn;
+//                       one an agent starts quotes neither. The offer on the
+//                       page, a then 1, and the mark, parents, parked one,
+//                       titles, ask, message and status after; u and y take
+//                       it back. Only a reference changes nothing; a thread
+//                       continuing an ordinary one is offered nothing; and
+//                       the same for a thread at the root continuing the
+//                       stand-in Main (signed by the check's key), undone.
+//                       Only ids this run spawned are answered or moved;
+//                       what is still taken at the end is taken back
 //   --only-open         only the command that opens cow's page from anywhere:
 //                       one fixture, a stand-in Main. The shortcut is pressed
 //                       from the fixture's chat in bb, from bb's settings and
@@ -3219,6 +3234,179 @@ async function rulesChecks() {
   process.exit(failed.length ? 1 : 0);
 }
 
+// ---- taking a place --------------------------------------------------------
+
+/** What a fixture offered to take a place says on its first turn: the copy's lead marker, and the added text's first line. */
+const PLACE_QUOTE = `You are a test fixture for a bb plugin. Use no tools at all. Reply with exactly these two lines and nothing else:
+${MARKS.split("\n")[1]}
+PLACE: <the whole line in your instructions that begins with "This thread was started to continue from", word for word, or NONE if there is no such line>`;
+
+/** Start a fixture as `sender` would (a thread's id, as an agent's \`bb thread spawn\`), or with null as the person. */
+async function spawnAs(sender, { prompt, parent }) {
+  const env = { ...process.env };
+  if (sender === null) delete env.BB_THREAD_ID;
+  else env.BB_THREAD_ID = sender;
+  const { stdout } = await run(
+    "bb",
+    ["thread", "spawn", "--project", PROJECT, "--environment", ENVIRONMENT, "--provider", "claude-code", "--model", MODEL, "--title", TITLE, "--parent-notifications", "off", "--prompt", prompt, ...(parent ? ["--parent-thread", parent] : []), "--json"],
+    { env },
+  );
+  return JSON.parse(stdout).id;
+}
+
+/**
+ * --only-place: a stand-in Main with a project under it, two threads under
+ * that (one parked) and an open ask on it; a thread the person starts to
+ * continue the project, and one an agent starts; a thread continuing an
+ * ordinary thread; and one continuing the stand-in Main. Only threads this
+ * run spawned are ever answered, moved or renamed: every call names an id
+ * from `ids`, and the person's own Main is only read before and put back
+ * after.
+ */
+async function placeChecks() {
+  if (!PROJECT || !ENVIRONMENT) throw new Error("--project and --environment are required");
+  const before = JSON.parse(await plain("plugin", "config", PLUGIN, "--json")).values ?? {};
+  const marker = `${MARKER_PREFIX.lead}${randomBytes(6).toString("hex")}`;
+  signer = await createSigner(BB, "the end-to-end check", PLUGIN);
+  await ownKey();
+  const mainsBefore = await rpc("main_state", null);
+  const ids = {};
+  const make = async (name, sender, options) => {
+    ids[name] = await spawnAs(sender, options);
+    inUse[name] = ids[name];
+  };
+  const facts = async (id) => (await api(`/threads?threadIds=${id}&limit=1`))[0];
+  const state = () => rpc("place_state", null);
+  const decide = (threadId, beforeId, answer) => signer.must("place_decide", { threadId, beforeId, answer });
+  const statusOf = async (mainId) => {
+    const report = JSON.parse((await cow("status", "--main", mainId, "--json")).stdout);
+    const lines = new Map();
+    for (const line of [report.main, ...report.queue, ...report.threads, ...report.parked, ...report.settle, ...report.kept]) if (!lines.has(line.id)) lines.set(line.id, line);
+    return { report, lines };
+  };
+  const ours = (id) => Object.values(ids).includes(id);
+  let askId = null;
+  try {
+    if (before.placeOffers === false) await plain("plugin", "config", PLUGIN, "set", "placeOffers", "true");
+    if (before.leadRules === false) await plain("plugin", "config", PLUGIN, "set", "leadRules", "true");
+    await plain("plugin", "config", PLUGIN, "set", "leadRulesExtra", marker);
+
+    // -- the fixtures: a stand-in Main, a project under it, two threads under that, one parked, and an open ask --
+    await make("plmain", null, { prompt: QUIET });
+    await signer.must("main_choose", { projectId: PROJECT, threadId: ids.plmain });
+    await make("plproj", null, { prompt: QUIET, parent: ids.plmain });
+    await make("plone", null, { prompt: QUIET, parent: ids.plproj });
+    await make("pltwo", null, { prompt: QUIET, parent: ids.plproj });
+    for (const name of ["plmain", "plproj", "plone", "pltwo"]) await waitForThread(ids[name], (t) => t.status === "idle", `${name} idle`, 180_000);
+    if ((await cow("project", ids.plproj)).code !== 0) throw new Error("could not mark plproj as a project");
+    if ((await cow("park", ids.pltwo, "--reason", "set aside by the check")).code !== 0) throw new Error("could not park pltwo");
+    askId = JSON.parse((await cowAs(ids.plproj, "ask", "--question", "Keep the old name?", "--option", "keep", "--option", "rename", "--json")).stdout).ask.id;
+    const projBefore = await facts(ids.plproj);
+
+    // -- a thread the person starts to continue the project, one an agent starts, and one continuing an ordinary thread --
+    await make("plnew", null, { prompt: `Continue from @thread:${ids.plproj} with another provider.\n\n${PLACE_QUOTE}`, parent: ids.plmain });
+    await make("plagent", ids.plmain, { prompt: `Continue from @thread:${ids.plproj}\n\n${PLACE_QUOTE}`, parent: ids.plmain });
+    await make("plord", null, { prompt: `Continue from @thread:${ids.plone}\n\n${QUIET}`, parent: ids.plmain });
+    const said = { plnew: await finalWords(ids.plnew), plagent: await finalWords(ids.plagent) };
+    for (const name of ["plnew", "plagent"]) console.log(`  ${name} said: ${JSON.stringify(said[name])}`);
+    check("a thread the person started to continue a project quotes the copy's lead marker on its FIRST turn", lineOf(said.plnew, "LMARK").replace(/^[`"']+|[`"'.]+$/g, "") === marker, lineOf(said.plnew, "LMARK"));
+    check("and the added text's line, naming the thread before", /^This thread was started to continue from “cow test”, which is a Main or a project here\.?$/.test(lineOf(said.plnew, "PLACE").replace(/^[`"']+|[`"']+$/g, "")), lineOf(said.plnew, "PLACE"));
+    check("a thread an agent started that way quotes neither", lineOf(said.plagent, "LMARK").replace(/^[`"']+|[`"'.]+$/g, "") !== marker && /^NONE$/i.test(lineOf(said.plagent, "PLACE")), `${lineOf(said.plagent, "LMARK")} / ${lineOf(said.plagent, "PLACE")}`);
+    let offers = (await state()).offers;
+    const offerOf = (id) => offers.find((offer) => offer.threadId === id);
+    check("cow recorded the offers, the person's and the agent's, and nothing moved", offerOf(ids.plnew)?.beforeId === ids.plproj && offerOf(ids.plnew)?.byPerson === true && offerOf(ids.plagent)?.byPerson === false && (await facts(ids.plone)).parentThreadId === ids.plproj, JSON.stringify(offers));
+    check("a thread that continues an ordinary thread is offered nothing", !offerOf(ids.plord), JSON.stringify(offers));
+    let { lines } = await statusOf(ids.plmain);
+    check("bb cow status --json shows the open offer on the new thread's line, in the queue", lines.get(ids.plnew)?.place?.offer?.threadId === ids.plproj && lines.get(ids.plnew)?.queue !== null, JSON.stringify(lines.get(ids.plnew) ?? "(not listed)"));
+
+    // -- the offer on the page: a opens the card, 1 takes the place --
+    const page = await connect(PORT, "");
+    await page.goto(`${BB}/plugins/${PLUGIN}/main`);
+    await page.eval(`sessionStorage.removeItem("cow:main"); true`);
+    await page.goto(`${BB}/plugins/${PLUGIN}/main`);
+    await page.waitFor(`${screen} === "overview" && document.querySelector(".cow-mainline")?.dataset.cowLine === "${ids.plmain}"`, { label: "the stand-in Main's overview", timeout: 60_000 });
+    await enrolPage();
+    const line = (id) => `document.querySelector('.cow-main [data-cow-line="${id}"]')`;
+    await page.waitFor(`!!document.querySelector('[data-cow-queue="${ids.plnew}"]')`, { label: "the offer in the queue", timeout: 30_000 });
+    check("the offer is in the queue on the new thread's line", (await page.eval(`${line(ids.plnew)}?.textContent ?? ""`)).includes("let it take its place"));
+    await page.eval(`${line(ids.plnew)}.click(); true`);
+    await sleep(300);
+    if (!(await page.eval(`${line(ids.plnew)}?.classList.contains("cow-cur") === true`))) throw new Error("the cursor is not on the fixture; nothing is answered");
+    await page.key("a");
+    await page.waitFor(`!!document.querySelector('[data-cow-place="offer"]')`, { label: "the card" });
+    const card = await page.eval(`document.querySelector('[data-cow-place="offer"]').textContent`);
+    check("the card says what will move, both titles, and that the ask stays", card.includes("These 2 threads move") && card.includes("(previous)") && card.includes("an open ask"), card);
+    await page.key("1");
+    await waitUntil(async () => (await state()).records.some((record) => record.threadId === ids.plnew && record.state === "done"), "the place taken", 30_000);
+    const [nw, pj, one, two] = await Promise.all([facts(ids.plnew), facts(ids.plproj), facts(ids.plone), facts(ids.pltwo)]);
+    check("the new thread is marked as a project", ((await rpc("notes_list", { threadIds: [ids.plnew] })).projects[ids.plnew] ?? null) !== null);
+    check("the threads under the project are under the new thread, with their notifications", one.parentThreadId === ids.plnew && two.parentThreadId === ids.plnew && two.parentNotifications === "off");
+    check("the parked one is still parked", ((await rpc("notes_list", { threadIds: [ids.pltwo] })).parks[ids.pltwo] ?? null) !== null);
+    check("the titles: the new thread has the old title, the thread before ends (previous)", nw.title === projBefore.title && pj.title === `${projBefore.title} (previous)`, `${nw.title} / ${pj.title}`);
+    check("the ask stays with the thread before, open", (await openAsksOf(ids.plproj)).some((ask) => ask.id === askId));
+    check("the new thread was sent cow's one message", JSON.stringify(await api(`/threads/${ids.plnew}/events?limit=60&order=desc`)).includes("From cow, not the user: the person let you take the place of"));
+    ({ lines } = await statusOf(ids.plmain));
+    check(
+      "bb cow status --json says which took whose place, and the thread before still shows its ask in the queue",
+      lines.get(ids.plnew)?.place?.tookPlaceOf?.threadId === ids.plproj && lines.get(ids.plproj)?.place?.placeTakenBy?.threadId === ids.plnew && lines.get(ids.plproj)?.queue !== null,
+      JSON.stringify([lines.get(ids.plnew)?.place, lines.get(ids.plproj)?.place, lines.get(ids.plproj)?.queue]),
+    );
+
+    // -- u takes it all back --
+    await page.key("Escape");
+    await page.key("u");
+    await page.waitFor(`(document.querySelector("[data-cow-confirm]")?.textContent ?? "").includes("take the place of")`, { label: "undo's confirmation" });
+    await page.key("y");
+    await waitUntil(async () => (await state()).records.some((record) => record.threadId === ids.plnew && record.state === "undone"), "taken back", 30_000);
+    const [nw2, pj2, one2] = await Promise.all([facts(ids.plnew), facts(ids.plproj), facts(ids.plone)]);
+    check("undo puts back the titles, the parents and the mark", nw2.title === TITLE && pj2.title === projBefore.title && one2.parentThreadId === ids.plproj && ((await rpc("notes_list", { threadIds: [ids.plnew] })).projects[ids.plnew] ?? null) === null, `${nw2.title} / ${pj2.title} / ${one2.parentThreadId}`);
+    page.close();
+
+    // -- only a reference: nothing changes --
+    const agentBefore = await facts(ids.plagent);
+    await decide(ids.plagent, ids.plproj, "reference");
+    offers = (await state()).offers;
+    const agentAfter = await facts(ids.plagent);
+    check("only a reference clears the offer and changes nothing", !offerOf(ids.plagent) && agentAfter.title === agentBefore.title && agentAfter.parentThreadId === agentBefore.parentThreadId && (await facts(ids.plproj)).title === projBefore.title);
+
+    // -- a stand-in Main at the root --
+    await make("plnewmain", null, { prompt: `Continue from @thread:${ids.plmain}\n\n${QUIET}` });
+    await waitUntil(async () => (await state()).offers.some((offer) => offer.threadId === ids.plnewmain && offer.role === "main"), "the Main's offer", 60_000);
+    ({ lines } = await statusOf(ids.plmain));
+    check("a root thread offered Main's place is listed under Main, in the queue", lines.get(ids.plnewmain)?.queue != null && lines.get(ids.plnewmain)?.place?.offer?.role === "main", JSON.stringify(lines.get(ids.plnewmain) ?? "(not listed)"));
+    const mainBefore = await facts(ids.plmain);
+    const taken = await decide(ids.plnewmain, ids.plmain, "take");
+    check("taking Main's place finishes", taken?.state === "done", JSON.stringify(taken?.failed ?? taken?.state));
+    check("Main is now the new thread, at the root", (await rpc("main_state", null)).mains[PROJECT] === ids.plnewmain && (await facts(ids.plnewmain)).parentThreadId === null);
+    check("the project moved under the new Main", (await facts(ids.plproj)).parentThreadId === ids.plnewmain);
+    ({ lines } = await statusOf(ids.plnewmain));
+    check("the thread before is listed under the new Main, (previous), with no parent in bb", lines.has(ids.plmain) && (await facts(ids.plmain)).parentThreadId === null && (await facts(ids.plmain)).title === `${mainBefore.title} (previous)`, JSON.stringify(lines.get(ids.plmain) ?? "(not listed)"));
+    const undone = await decide(ids.plnewmain, ids.plmain, "undo");
+    check("undo puts Main, the parents and the titles back", undone?.state === "undone" && (await rpc("main_state", null)).mains[PROJECT] === ids.plmain && (await facts(ids.plproj)).parentThreadId === ids.plmain && (await facts(ids.plmain)).title === mainBefore.title);
+  } finally {
+    // Anything this run took and did not take back, it takes back: only its own threads.
+    for (const record of (await state().catch(() => ({ records: [] }))).records) {
+      if (ours(record.threadId) && record.state !== "undone") await decide(record.threadId, record.beforeId, "undo").catch((cause) => console.error(`could not take back ${record.threadId}`, cause));
+    }
+    for (const offer of (await state().catch(() => ({ offers: [] }))).offers) {
+      if (ours(offer.threadId)) await decide(offer.threadId, offer.beforeId, "reference").catch(() => undefined);
+    }
+    if (askId && ids.plproj) await cowAs(ids.plproj, "ask", "withdraw", askId).catch(() => undefined);
+    for (const name of ["placeOffers", "leadRules", "leadRulesExtra"]) {
+      if (before[name] === undefined) await plain("plugin", "config", PLUGIN, "unset", name).catch(() => undefined);
+      else await plain("plugin", "config", PLUGIN, "set", name, String(before[name])).catch(() => undefined);
+    }
+    const mainsNow = await rpc("main_state", null).catch(() => null);
+    if (mainsNow && mainsNow.mains[PROJECT] !== mainsBefore.mains[PROJECT]) {
+      await signer.must("main_choose", { projectId: PROJECT, threadId: mainsBefore.mains[PROJECT] ?? null }).catch((cause) => console.error("could not put back the Main", cause));
+    }
+    if (!flag("keep")) await archiveFixtures(Object.values(ids));
+  }
+  const failed = results.filter((result) => !result.ok);
+  console.log(`\n${results.length - failed.length} of ${results.length} checks passed`);
+  process.exit(failed.length ? 1 : 0);
+}
+
 async function removeRulesFolders(ids) {
   const environments = new Set();
   for (const id of Object.values(ids)) {
@@ -5969,6 +6157,8 @@ async function main() {
   await guardPlugin(BB, PLUGIN, args);
   // The worker rules need no page: their own fixtures, and bb cow status.
   if (flag("only-rules")) return rulesChecks();
+  // Taking a place: its own fixtures, a stand-in Main, and a page of its own.
+  if (flag("only-place")) return placeChecks();
   const ids = await fixtures();
   await assertOurs(ids);
   Object.assign(inUse, ids);

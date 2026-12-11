@@ -394,6 +394,71 @@ nor in one of the clone's remote-tracking refs (pushed, or fetched) holds it
 for you to look at; cow trusts the clone's own record of the remote, and
 contacts none. Details are in [docs/clone.md](docs/clone.md).
 
+### Changing a Main's or a project's model or provider
+
+Changing the model of a thread in bb's chat keeps the same thread: cow needs
+nothing, and nothing changes.
+
+Changing the provider, or starting fresh, is bb's **Hand off to new
+thread** (in the follow-up model picker). bb starts a new thread whose first
+message begins `Continue from @thread:<id>`, next to the old one. When that
+old thread is a Main or a project of the same bb project, cow offers you,
+on its page, to let the new thread take its place. The offer is on the new
+thread's line in your queue: it continues “<title>” (Main, or a project):
+let it take its place? A new thread from a hand-off of Main has no parent,
+so cow lists it under Main while it asks. `a` opens a card that says
+exactly what would happen: which threads move, the two titles, that Main
+changes (when it does), what stays with the thread before and what waits on
+it right now.
+
+- `1` **takes its place.** It is a signed action of yours
+  (`place_decide`); no agent, command or message can do it. In order, cow
+  checks that both threads are open, in the same bb project, neither under
+  the other, that the old one is still a Main or a project, and that a new
+  Main has no parent; any failed check refuses with its reason and changes
+  nothing. Then: the new thread becomes Main, or is marked as a project; it
+  gets the old one's parent, notifications and section where they differ
+  (a Main stays at the root); every thread under the old one that is not
+  archived, parked ones included, moves under it, each keeping its own
+  notifications and everything cow holds about it; it takes the old title,
+  and the old thread becomes “<title> (previous)”; and cow sends the new
+  thread one message, in its own voice, saying what it now is and what did
+  not come with it.
+- `2` says it is **only a reference** (a second opinion, a look at the old
+  thread): the offer goes, and both threads stay as they are.
+
+Nothing is archived, stopped or deleted. The thread before keeps its
+history, its asks, its permission requests and its capabilities, and what
+waits on it stays on its own line under its new title, in your queue and
+in `bb cow status`: a Main's thread before is listed under the new Main
+without being put under it in bb, so bb neither notifies nor archives it
+with Main. Answer or close its asks there. Capabilities are never copied:
+the new thread asks again with `bb cow cap request`. When you no longer need
+the thread before, archive it.
+
+If a step fails, cow stops there, and the line says what was done and what
+was not: `a`, then `1` finishes and `2` takes back what was done. `u` takes
+a finished one back, as long as the page can take back anything else: Main
+or the project mark, the parents, notifications and sections, and both
+titles go back exactly, and a thread archived or deleted since is skipped
+with a note. cow tells the new thread it was taken back.
+
+While you have not answered, a new thread you started that way gets the
+rules for asking you from its first turn, and a few lines
+([rules/offered.md](rules/offered.md)) telling it that it is not that
+thread until you say so on the page: it moves nothing, marks nothing,
+chooses no Main, answers none of the old thread's asks and copies no
+capability. A thread an agent started with that first line gets nothing
+from this until you say yes. Saying it is only a reference ends those lines
+from its next session.
+
+cow offers nothing for a thread that continues an ordinary thread, a
+worker or a `PROJECT BRIEF` thread, for a fork (`bb thread fork`), for a
+thread that only mentions another, or for the same words lower down or in
+a later message. The setting `placeOffers` turns all of this off; a place
+already taken can still be undone. `bb cow status` shows an open offer, and
+afterwards which thread took whose place (`place` in `--json`).
+
 ## Keys
 
 The page starts in normal mode. Typing in any field works as usual, and while
@@ -429,7 +494,7 @@ says why, and what to press instead. `?` shows this map on the page.
 
 | Key | Does |
 | --- | --- |
-| `a` | answer the line's ask or question, grant or deny its permission request, or deal with a permission bb refused: digits choose, Enter confirms; an ask with more at stake is shown back first, or needs a word typed. A request or a refusal can be saved as a capability from its card. On a thread's request for a capability (its line says press a to allow or refuse), 1 allows it: the steps open at once and end in a confirmation; 2, then Enter, refuses it |
+| `a` | answer the line's ask or question, grant or deny its permission request, or deal with a permission bb refused: digits choose, Enter confirms; an ask with more at stake is shown back first, or needs a word typed. A request or a refusal can be saved as a capability from its card. On a thread's request for a capability (its line says press a to allow or refuse), 1 allows it: the steps open at once and end in a confirmation; 2, then Enter, refuses it. On an offer to take a place, 1 takes it and 2 says it is only a reference; on one that stopped part-way, 1 finishes and 2 undoes |
 | `b` | open the line's brief over the page: what needs you first, the rest folded (l unfolds it). In it: j k move, l or Enter opens a claim's evidence, h closes it, a answers a judgement call, c runs the check again (y confirms), q or Esc closes |
 | `Space` | mark a reply as seen: the line stops waiting on you, and stays where it is, dimmed, until the page is reloaded; on a line to settle, or a project or Main marked with the unread dot, it is no longer unread; on a line whose request was decided outside cow, acknowledge that |
 | `w` | say the line is waiting on someone else: who or what, then a reminder (19 Nov, +3d, +2w) or nothing. On a waiting line, w clears it (y confirms); when its reminder comes, a keeps it waiting or takes it back |
@@ -444,7 +509,7 @@ says why, and what to press instead. `?` shows this map on the page.
 | `z` | keep a line that is not running: it goes to Kept, asks for nothing and reminds you of nothing, until it starts a turn. A few words or nothing, then Enter. On a kept line, z takes it off Kept |
 | `x` | stop a running turn (y confirms); on parked work that came back, drop it, with a reason; on a not-started item, remove it |
 | `A` | on a line in Outside Main, bring that thread under Main (y confirms): Main gets a short notice from bb and starts a turn, and the thread's notifications to Main are set to stuck, so it does not wake Main each time it finishes a turn |
-| `u` | undo the last park, resume, archive, dismissal, mark as seen, project mark, wait, keep or move under Main (y confirms). A sent message, an answer, a decision and a stopped turn cannot be undone |
+| `u` | undo the last park, resume, archive, dismissal, mark as seen, project mark, wait, keep, move under Main or taking a place (y confirms). A sent message, an answer, a decision and a stopped turn cannot be undone |
 | `P` | mark a line as a project, or unmark it: a project is never done; when quiet it reads idle and stays in the tree |
 | `J` `K` | move a not-started item down, up its list |
 
@@ -578,7 +643,7 @@ directory and a temporary folder.
 | --- | --- |
 | bb's database (`bb.db` in bb's data directory, which `bb status` prints), table `plugin_kv`, rows with `plugin_id = 'cow'` | Which thread is Main for each bb project. Which reply of each thread you have seen. Every ask: the question, options, context, the answer you gave, and when. Every brief: its claims and a copy of the text of each piece of evidence as it was when submitted, with the checker's verdicts and, for a failed check, the checker's raw answer; what the checker was shown besides (whether it had the task and its checks, the base revision, in a copy-on-write workspace each repository's folder name and base or why it was not read, up to 300 changed file paths, what was cut and the flagged files), and, in rows of their own, the text it was shown: the task (up to 12,000 characters), the whole list of changed files and the clipped diff (up to 60,000 characters). Every capability, its notices, and counts of use. The log: each capability made or deleted, each request a capability allowed, each decision made on the page, the first 300 characters of each message sent as you, each ask answered, each reply marked as seen, refusal dismissed and brief marked as read (and each of those taken back), each Main recorded, each outcome judged on the page, each key enrolled, requested, refused or removed, and each reset, with the fingerprint of the key that signed it. The public halves of the enrolled keys. The ledger: for each worker archived through cow, its thread's id, project's id and dispatching thread's id, its model and effort, when its first turn started and its first report ended, its counts of steers and turns, its outcome with who judged it and when, its label, its four token counts, and when and by whom it was archived; each judgement of its outcome; and each worker's label with who set it and when. For each thread cow has read the usage of: its token counts by day and model, the last cache lifetime bb reported, the last event read, which provider sessions started a new process since, its parent thread's id, its project's id, whether it is one of cow's checker runs or a project thread, and, once bb deletes it, when cow found that out (no title, no text). A deleted thread's token counts are kept until you forget them (`bb cow spend forget --deleted --yes`); a worker deleted before 0.2.24 gets them back from its ledger row. The usage notices waiting (their sentence and when), and which windows and budget rules were last told of, with their reset time or when. Which threads are workers given the worker rules, and which started with a project brief: each one's id and when it was recorded. Which threads are marked as projects, mirrored from their metadata: each one's id and when it was marked. No title, prompt, message text or reason. For each running worker cow watches, its progress: counts of tool calls and turns, their times, the kind and a hash of each of its last few calls with a label of at most 60 characters (the first line of a command, or a tool's name), and where it last read in Claude Code's transcript when `liveUsage` is on; and the worker notices waiting (their sentence and when). Each workspace folder cow knows, with the whole content of its `cow.workspace.json` as you last approved it, that content's hash, when and by which key, and the hash of a changed file whose notice you dismissed. For each thread a script automation said it started, the automation's id, the run's id when given, and when |
 | the same database, table `thread_plugin_metadata`, rows with `plugin_id = 'cow'` | cow's notes on a thread: why it is parked and until when, why it was archived, which refused permissions you dismissed, what the thread says is next and has not started, who or what it says it waits on and when to remind you, whether it is marked a project, whether you keep it and in what words |
-| the same database, table `plugin_settings` | cow's 20 settings: `checkOnSubmit`, `checkerModel`, `checkerProvider`, `checkerRuns` and `checkerDiff` for the checker (below); `workerRules`, `workerRulesExtra`, `leadRules` and `leadRulesExtra` for the rules; `budget30Days`, `monthlyBudget` (its old name), `usageWindowPercent` and `usageNotify` for the usage line; `listPrices`; and `caps`, `stuckRepeats`, `stuckQuietMinutes`, `stuckLongItemMinutes`, `liveUsage` and `watchNotify` for caps and stuck checks |
+| the same database, table `plugin_settings` | cow's 21 settings: `checkOnSubmit`, `checkerModel`, `checkerProvider`, `checkerRuns` and `checkerDiff` for the checker (below); `workerRules`, `workerRulesExtra`, `leadRules` and `leadRulesExtra` for the rules; `placeOffers` for taking a place; `budget30Days`, `monthlyBudget` (its old name), `usageWindowPercent` and `usageNotify` for the usage line; `listPrices`; and `caps`, `stuckRepeats`, `stuckQuietMinutes`, `stuckLongItemMinutes`, `liveUsage` and `watchNotify` for caps and stuck checks |
 | `plugins/cow/host-data` under bb's data directory, on the machine a copy-on-write workspace is on, written by cow's host entry | the clones (`clones`), a record of each clone once it is complete (`done`), clones being deleted (`trash`) and clones held back from removal with why (`held`); and of each workspace command's latest run, when it ran, how long it took, its exit code and its last 20 lines of output (`workspace/runs.json`, readable by you alone). Output may hold secrets, so it is kept here and not in bb's database or the log. See [docs/clone.md](docs/clone.md) |
 | a temporary folder of the system's (`cow-merge-…`) | the objects of a trial merge for merge-readiness, removed after |
 | `plugins/cow/reset-enrollment` under bb's data directory | nothing, normally. You create this empty file to reset enrollment; cow deletes it when it sees it |
@@ -826,7 +891,9 @@ decide a permission request (`permission_decide`); send a message as you
 (`send`); answer an ask or close one as you (`ask_answer`, `ask_close`);
 mark a reply as seen, dismiss a refused permission or mark a brief as read,
 or take any of those back (`seen_set`, `dismissal_set`, `brief_read`);
-record which thread is Main (`main_choose`); delete one of bb's automations
+record which thread is Main (`main_choose`); let a thread take the place
+of a Main or a project, finish that, take it back, or say it is only a
+reference (`place_decide`); delete one of bb's automations
 (`automation_delete`); judge a worker's outcome on the page
 (`outcome_set`); approve a workspace file's content or dismiss its notice
 (`workspace_approve`, `workspace_dismiss`); bring a thread's work back
@@ -1177,7 +1244,7 @@ bb plugin remove cow
 bb plugin install 'git:https://github.com/jamie-meyer/cow.git@^0.3.0'
 ```
 
-Removing deletes cow's 20 settings, so set them again if you had changed
+Removing deletes cow's 21 settings, so set them again if you had changed
 them. Everything else is still in bb's database and the new install finds
 it, your enrolled key included.
 

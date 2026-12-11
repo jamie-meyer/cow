@@ -26,6 +26,7 @@ import { type Keys, createKeys } from "./keys.ts";
 import type { Workspaces } from "../workspace/service.ts";
 import type { Limits } from "../limits-backend.ts";
 import type { Watch } from "../watch-backend.ts";
+import type { Places } from "../place/service.ts";
 
 const id = z.string().min(1).max(200);
 const fingerprint = z.string().regex(/^[0-9a-f]{4}(-[0-9a-f]{4}){3}$/);
@@ -67,6 +68,7 @@ export const ACTION_ARGS = {
   dismissal_set: z.object({ threadId: id, dismissal: dismissalSchema.nullable() }),
   brief_read: z.object({ threadId: id, version: z.number().int().min(1), read: z.boolean() }),
   main_choose: z.object({ projectId: id, threadId: id.nullable() }),
+  place_decide: z.object({ threadId: id, beforeId: id, answer: z.enum(["take", "reference", "finish", "undo"]) }),
   /** `name` is what the confirmation named, for the log. */
   automation_delete: z.object({ projectId: id, automationId: id, name: z.string().max(400) }),
   outcome_set: z.object({ threadId: id, outcome: z.enum(OUTCOMES) }),
@@ -124,6 +126,8 @@ const REFUSAL_CODES: Record<string, "conflict" | "forbidden" | "invalid" | "not_
   bad_file: "invalid",
   not_a_clone: "invalid",
   held_not_found: "not_found",
+  cannot_take: "conflict",
+  setting_off: "conflict",
 };
 
 async function refusing<T>(run: () => Promise<T>): Promise<T> {
@@ -220,7 +224,7 @@ export function workspaceDispatch(
   };
 }
 
-export function registerSigning(bb: BbPluginApi, log: LogStore, caps: Caps, asks: Asks, marks: QueueMarks, judgeOutcome: JudgeOutcome, workspaces: Workspaces, limits: Pick<Limits, "acknowledge">, workers: Pick<Watch, "acknowledge">): Keys {
+export function registerSigning(bb: BbPluginApi, log: LogStore, caps: Caps, asks: Asks, marks: QueueMarks, judgeOutcome: JudgeOutcome, workspaces: Workspaces, limits: Pick<Limits, "acknowledge">, workers: Pick<Watch, "acknowledge">, places: Pick<Places, "decide">): Keys {
   const changed = () => bb.realtime.publish(CAPS_CHANGED, {});
   const resetPath = join(bb.server.experimental_dataDir, "plugins", bb.pluginId, "reset-enrollment");
   const keys = createKeys({
@@ -286,6 +290,8 @@ export function registerSigning(bb: BbPluginApi, log: LogStore, caps: Caps, asks
       return closed;
     },
     ...queueDispatch(log, marks, changed),
+    // The service checks, moves, records each step and logs what was done under this key.
+    place_decide: (args, by) => places.decide(args, by),
     automation_delete: async (args, by) => {
       // The automations plugin decides whether it exists; a refusal of its reaches the page as it is, and nothing is logged.
       await bb.sdk.plugins.callRpc({

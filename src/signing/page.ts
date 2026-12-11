@@ -12,6 +12,7 @@ import { type EnrolledKey, type KeysState, type PersonAction, type PublicKey, fi
 
 /** What each of the person's actions gives back. */
 import type { BackResultWire } from "../clone/contract.ts";
+import type { PlaceRecord } from "../place/place.ts";
 
 export interface ActionResult {
   cap_create: Capability;
@@ -28,6 +29,7 @@ export interface ActionResult {
   dismissal_set: null;
   brief_read: null;
   main_choose: { mains: Record<string, string>; currentProjectId: string | null };
+  place_decide: PlaceRecord | null;
   automation_delete: null;
   outcome_set: null;
   workspace_approve: { folder: string; hash: string; newCommands: number };

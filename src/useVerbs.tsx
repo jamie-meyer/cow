@@ -44,6 +44,9 @@ import { type Line, OUTSIDE_SECTION, type Overview, type Section, type TodoRow, 
 import { type UndoEntry, undoText } from "./undo.ts";
 import { RUN_REFUSAL, type Verb, insteadOnPage, verbBlocked } from "./verbs.ts";
 import { waitNote } from "./waiting.ts";
+import { PlaceCard, type PlaceCardFacts } from "./place/PlaceCard.tsx";
+import { type PlaceMark, type PlaceRecord, partialText } from "./place/place.ts";
+import type { PlaceAnswer } from "./place/service.ts";
 import { OUTCOMES, OUTCOME_TEXT, type Judgement, type Outcome, whoText } from "./ledger.ts";
 
 type Sdk = ReturnType<typeof useSdk>;
@@ -71,9 +74,16 @@ type Modal =
   | { kind: "keep-words"; threadId: string; value: string; error: string }
   | ({ kind: "answer" } & AnswerState)
   | ({ kind: "ask" } & AskState)
-  | ({ kind: "blocked" } & BlockedState);
+  | ({ kind: "blocked" } & BlockedState)
+  /** An offer to take a place, or a move that stopped part-way: 1 and 2 answer. */
+  | { kind: "place"; threadId: string; mark: PlaceMark; sending: boolean; note: string };
 
 export interface VerbHost {
+  /** Taking a place: the person's answer is a signed call; the card's facts come from the page's own listing. */
+  places: {
+    decide: (threadId: string, beforeId: string, answer: PlaceAnswer) => Promise<PlaceRecord | null>;
+    facts: (mark: PlaceMark) => PlaceCardFacts | null;
+  };
   /** When a thread's branch conflicts with its base, what to know before saying merge; null otherwise. */
   conflictOf?: (threadId: string) => string | null;
   sdk: Sdk;
@@ -363,7 +373,14 @@ export function useVerbs(host: VerbHost): Verbs {
       else if (entry.kind === "seen") await parks.setSeen(entry.threadId, entry.before);
       else if (entry.kind === "project") await parks.setProject(entry.threadId, entry.before);
       else if (entry.kind === "wait") await parks.setWait(entry.threadId, entry.before);
-      else if (entry.kind === "move") {
+      else if (entry.kind === "place") {
+        const after = await host.places.decide(entry.threadId, entry.beforeId, "undo");
+        if (after && after.state !== "undone") throw new Error(partialText(after));
+        if (after && after.notes.length > 0) {
+          setUndo((entries) => entries.filter((other) => other !== entry));
+          return close(`undone · ${after.notes.join("; ")}`);
+        }
+      } else if (entry.kind === "move") {
         for (const update of undoUpdates(entry.before)) await sdk.threads.update(update);
         if (entry.seen) await parks.setSeen(entry.threadId, entry.seen.before);
       } else {
@@ -800,6 +817,9 @@ export function useVerbs(host: VerbHost): Verbs {
       case "brief":
         return host.openBrief(threadId);
       case "answer": {
+        // An offer to take a place, or a move that stopped part-way: its card.
+        const mark = line.derived.place;
+        if (mark && (mark.kind === "offer" || (mark.kind === "took" && mark.record.state === "partial"))) return setModal({ kind: "place", threadId, mark, sending: false, note: "" });
         // A reminder that came: it is still waiting, or it is back with the person.
         if (line.derived.wait?.due) return setModal({ kind: "wait-due", threadId, note: line.derived.wait.note });
         // A request of bb's own comes first: it holds a turn. Then the thread's asks, oldest first.
@@ -860,7 +880,7 @@ export function useVerbs(host: VerbHost): Verbs {
 
   const undoable = undo[undo.length - 1] ?? null;
   const startUndo = () => {
-    if (undoable === null) return say("nothing to undo: only the last park, resume, archive, dismissal, mark as seen, project mark, wait, keep or move under Main can be taken back");
+    if (undoable === null) return say("nothing to undo: only the last park, resume, archive, dismissal, mark as seen, project mark, wait, keep, move under Main or taking a place can be taken back");
     setModal({
       kind: "confirm",
       mode: "UNDO",
@@ -1074,6 +1094,57 @@ export function useVerbs(host: VerbHost): Verbs {
     };
   }
 
+  if (modal.kind === "place") {
+    const { mark } = modal;
+    const beforeId = mark.kind === "offer" ? mark.offer.beforeId : mark.record.beforeId;
+    const beforeTitle = mark.kind === "offer" ? mark.offer.beforeTitle : mark.record.was.beforeTitle;
+    const answer = (chosen: PlaceAnswer) => {
+      setModal({ ...modal, sending: true, note: "" });
+      host.places.decide(modal.threadId, beforeId, chosen).then(
+        (record) => {
+          if (chosen === "reference") return close(`left as it is: “${title}” is only a reference to “${beforeTitle}”`);
+          if (record === null) return close("");
+          if (record.state === "partial") return setModal({ kind: "place", threadId: modal.threadId, mark: { kind: "took", record }, sending: false, note: "it stopped part-way: 1 finishes, 2 undoes" });
+          if (chosen === "undo") return close(`undone${record.notes.length > 0 ? ` · ${record.notes.join("; ")}` : ""}`);
+          remember({ kind: "place", threadId: modal.threadId, title: beforeTitle, beforeId, beforeTitle, main: record.role === "main" });
+          close(`“${beforeTitle}” is now this thread${record.role === "main" ? ", and it is Main" : ""}; the thread before is “${beforeTitle} (previous)” · u takes it back`);
+        },
+        (cause: unknown) => setModal({ ...modal, sending: false, note: `nothing more was done: ${errorText(cause)}` }),
+      );
+    };
+    return {
+      mode: "PLACE",
+      ...common,
+      onKey: (key) => {
+        if (modal.sending) return;
+        if (key === "1") return answer(mark.kind === "offer" ? "take" : "finish");
+        if (key === "2") return answer(mark.kind === "offer" ? "reference" : "undo");
+        if (key === "Escape") close(mark.kind === "offer" ? "not answered: it stays in your queue" : "left part-way: it stays in your queue");
+      },
+      footer: (
+        <>
+          <span className="cow-mode cow-m-prompt">PLACE</span>
+          <span className="cow-noun">{title}</span>
+          <span className="cow-sep">▸</span>
+          <span className="cow-prompt" data-cow-place-prompt="">
+            <label>{mark.kind === "offer" ? `take the place of “${beforeTitle}”?` : `taking the place of “${beforeTitle}” stopped part-way:`}</label>
+            <small>
+              {mark.kind === "offer" ? (
+                <>
+                  <kbd>1</kbd> take its place · <kbd>2</kbd> only a reference · <kbd>Esc</kbd> later
+                </>
+              ) : (
+                <>
+                  <kbd>1</kbd> finish · <kbd>2</kbd> undo · <kbd>Esc</kbd> later
+                </>
+              )}
+            </small>
+          </span>
+        </>
+      ),
+      card: { threadId: modal.threadId, node: <PlaceCard mark={mark} facts={host.places.facts(mark)} sending={modal.sending} note={modal.note} /> },
+    };
+  }
   if (modal.kind === "wait-due") {
     const { note } = modal;
     return {

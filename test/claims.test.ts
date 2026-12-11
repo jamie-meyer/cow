@@ -219,3 +219,14 @@ test("every git cow starts carries the fixed arguments, and what reads a working
   assert.ok(!/import\.meta\.url|tmpdir/.test(code.get(join("src", "clone", "git.ts"))!));
   assert.deepEqual(Object.keys(NO_REPOSITORY.sha1.files).sort(), ["HEAD", "config"]);
 });
+
+test("taking a place is named where the person and an agent read about it: its signed action, its setting, its rule file", () => {
+  assert.ok((PERSON_ACTIONS as readonly string[]).includes("place_decide"));
+  for (const [name, text] of [["README.md", readme], ["docs/reference.md", reference]] as const) {
+    assert.ok(text.includes("`place_decide`"), `${name} names place_decide`);
+    assert.ok(text.includes("`placeOffers`"), `${name} names placeOffers`);
+    assert.ok(text.includes("rules/offered.md"), `${name} names rules/offered.md`);
+  }
+  assert.ok(read(join("skills", "cow", "SKILL.md")).includes("Continue from @thread:"), "the skill says what a line offered a place looks like");
+  assert.ok(read(join("rules", "offered.md")).includes("{title}"), "the added text names the thread before");
+});

@@ -9,6 +9,7 @@ import { formatAge } from "./text.ts";
 import { type Line, type Overview, ROLLUP_ORDER, asideText, leftBehind, unread } from "./tree.ts";
 import { type StatusMerge, statusMergeText } from "./merge/text.ts";
 import type { NoLeadRules } from "./lead-rules.ts";
+import { type StatusPlace, statusPlace, statusPlaceText } from "./place/place.ts";
 
 /** How many lines of each section are given; the rest are counted. */
 export const STATUS_LIMITS = { threads: 80, parked: 30, settle: 40, kept: 30, archived: 20, automations: 40, outside: 40, queue: 20, text: 140 } as const;
@@ -110,6 +111,12 @@ export interface StatusLine {
    * "rules-unreadable": rules/lead.md could not be read.
    */
   noLeadRules?: NoLeadRules;
+  /**
+   * A thread started to continue a Main or a project: the open offer to take
+   * its place (the person answers on cow's page), the place it took, or, on
+   * the thread before, which thread took its place. Absent when none.
+   */
+  place?: StatusPlace;
 }
 
 /** Which lines' merge-readiness is looked at: open threads that have finished a turn, not Main. */
@@ -214,6 +221,7 @@ function toStatusLine(line: Line, now: number, todo: readonly string[] = []): St
     queue: line.queueNumber,
     // A project's or Main's reply to a turn the person did not start, not yet seen: marked, not queued.
     ...(derived.state === "idle" && derived.unseen ? { unread: true } : {}),
+    ...(derived.place ? { place: statusPlace(derived.place) } : {}),
   };
 }
 
@@ -313,7 +321,7 @@ function row(line: StatusLine, indent: boolean): string[] {
   const behind = line.leftBehind && line.leftBehind.length > 0 ? `  [archiving leaves: ${line.leftBehind.join(", ")}]` : "";
   const outcome = line.outcome ? `  [outcome: ${line.outcome.outcome}, judged by ${line.outcome.by === "person" ? "the person" : line.outcome.by}]` : "";
   return [
-    `${place}  ${line.state.padEnd(7)} ${line.inState.padStart(4)}  ${pad}${line.title} (${line.id})${line.project ? " [project]" : ""}${unreadMark}  ${line.doing}${nextOf(line)}${under}${behind}${outcome}${watched(line)}${merged(line)}${holds(line)}`,
+    `${place}  ${line.state.padEnd(7)} ${line.inState.padStart(4)}  ${pad}${line.title} (${line.id})${line.project ? " [project]" : ""}${unreadMark}  ${line.doing}${nextOf(line)}${under}${behind}${outcome}${watched(line)}${merged(line)}${holds(line)}${line.place ? `  ${statusPlaceText(line.place)}` : ""}`,
     ...line.todo.map((title, index) => `${" ".repeat(18)}${pad}  not started ${index + 1}: ${title}`),
   ];
 }

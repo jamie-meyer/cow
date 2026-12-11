@@ -8,6 +8,7 @@ import { type Due, dueShort, parkDue, pickUpText } from "./park.ts";
 import { type Refusal, refusalSummary, undismissed } from "./refusal.ts";
 import { keepHolds } from "./keep.ts";
 import type { KeepNote, ParkRecord, WaitNote } from "./shared.ts";
+import type { PlaceMark } from "./place/place.ts";
 import { firstLine, formatAge } from "./text.ts";
 import { waitDue, waitDueText, waitHolds, waitNext, waitText } from "./waiting.ts";
 
@@ -205,6 +206,8 @@ export interface Derived {
    * settle, and an idle one carries a small unread mark.
    */
   unseen?: { seq: number };
+  /** Set when it is offered to take another thread's place, took one (or stopped part-way), or had its own taken: see place/place.ts. */
+  place?: PlaceMark;
 }
 
 const BUSY = new Set(["active", "starting", "stopping", "pending"]);

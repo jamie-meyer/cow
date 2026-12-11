@@ -4,6 +4,39 @@ What changed for someone who uses cow. Versions are tags in this repository:
 `v0.2.1` is the commit `bb plugin install` gives you for a range that allows
 0.2.1.
 
+## 0.2.35
+
+A thread started to continue a Main or a project can take its place, when
+you say so on cow's page.
+
+- **Why.** Changing a Main's or a project's provider in bb is its Hand off
+  to new thread: a new thread that begins `Continue from @thread:<id>`. It
+  had none of the old thread's role in cow, its title or the threads under
+  it, and moving those by hand took several steps outside cow.
+- **What cow does now.** When a thread's first line is that, and the thread
+  it names is a Main or a project of the same bb project, its line is in
+  your queue: it continues “<title>”: let it take its place? `a` shows
+  exactly what would happen. `1` takes the place: the role (Main, or the
+  project mark), the parent, notifications and section, the threads under
+  it (parked ones too, each keeping its notes and notifications) and the
+  title, with the old thread renamed “<title> (previous)”; cow sends the
+  new thread one message saying what it now is and what stayed behind.
+  `2` says it is only a reference, and nothing changes. It is a signed
+  action of yours, `place_decide`; nothing else can do it. `u` takes it
+  back, exactly; a step that fails stops it part-way, with `1` to finish and
+  `2` to undo. Nothing is archived or stopped, no ask, capability or
+  permission moves, and what waits on the old thread stays on its line in
+  your queue (a Main's old thread is listed under the new Main).
+- **The first turn.** A new thread you started that way gets the rules for
+  asking you from its first turn, with a few lines
+  ([rules/offered.md](rules/offered.md)) saying it is not that thread
+  until you answer. One an agent started gets nothing until you say yes.
+- **Status.** `bb cow status` shows an open offer and which thread took
+  whose place (`place` in `--json`).
+- **Nothing else changes.** A thread that continues an ordinary thread, a
+  worker or a `PROJECT BRIEF` thread, a fork, or a mention of another
+  thread gets no offer. The new setting `placeOffers` turns it all off.
+
 ## 0.2.34
 
 The reader shows a file's text as it is now, even after a rewrite that

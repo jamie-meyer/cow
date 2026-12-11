@@ -100,6 +100,12 @@ export interface Plans {
   automations?: AutomationsRead;
   /** Whether cow's archive note says the thread was outside Main when it was archived: then it is listed under Archived. */
   archivedOutside?(threadId: string): boolean;
+  /**
+   * Threads with no parent listed directly under Main though bb has no link
+   * between them (see `besideMain` in place/place.ts): not under Outside Main,
+   * and in the queue like any line under Main.
+   */
+  beside?: readonly string[];
 }
 const NO_PLANS: Plans = { note: () => null, todos: () => [] };
 
@@ -409,7 +415,15 @@ export function buildOverview(
     for (let id = mainThread.parentThreadId; id !== null && !inTree.has(id); id = byId.get(id)?.parentThreadId ?? null) inTree.add(id);
     overview.automations = automationSection(plans.automations, threads, inTree, mainThread.projectId, (thread, group) => runLine(thread, deriveThread(thread), group));
   }
-  overview.outside = outsideMain(threads, mainId, plans.otherMains, overview.automations.threadIds);
+  // Threads listed under Main without being under it in bb: read as its children, after them.
+  const beside = new Set<string>();
+  for (const id of plans.beside ?? []) {
+    const thread = threads.find((other) => other.id === id);
+    if (!thread || thread.parentThreadId !== null || seen.has(id) || plans.otherMains?.has(id)) continue;
+    beside.add(id);
+    main.kids.push(read(thread));
+  }
+  overview.outside = outsideMain(threads, mainId, plans.otherMains, new Set([...overview.automations.threadIds, ...beside]));
   const mainLine: Line = { ...lineFor(main, 0, null), rollup: null, note: plans.note(mainId) };
   overview.main = mainLine;
   for (const kid of main.kids) place(kid, 0, null);

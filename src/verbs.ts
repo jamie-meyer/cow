@@ -37,6 +37,8 @@ export function verbBlocked(verb: Verb, line: Line | null, isMain: boolean): str
       if (parked) return "it is parked: resume it first";
       // A reminder that came is answered too: keep waiting, or it is back with the person.
       if (derived.wait?.due) return null;
+      // An offer to take a place, or a move that stopped part-way, is answered on its card.
+      if (derived.place?.kind === "offer" || (derived.place?.kind === "took" && derived.place.record.state === "partial")) return null;
       // A refused permission is answered too: ask again, carry on, or dismiss.
       return thread.hasPendingInteraction || derived.blocked ? null : "it has not asked anything";
     case "brief":

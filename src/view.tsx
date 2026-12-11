@@ -132,6 +132,8 @@ import { type ActionRow, ActionsProbe, MoreCard, type MoreState, RowBadges, useS
 import { pickAction, pickChoice } from "./plugins.ts";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { VERB_KEYS, type Verb as VerbName, decidesCapability, verbBlocked, verbLabel } from "./verbs.ts";
+import { usePlaces } from "./place/PlaceCard.tsx";
+import { type PlaceRecord, besideMain, placeMarks, withPlace } from "./place/place.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -2018,6 +2020,29 @@ function OverviewScreen({
     sendAs: async (threadId, text) => {
       await signer.call("send", { threadId, text });
     },
+    places: {
+      decide: async (threadId, beforeId, answer) => (await signer.call("place_decide", { threadId, beforeId, answer })) as PlaceRecord | null,
+      facts: (mark) => {
+        const threadId = mark.kind === "offer" ? mark.offer.threadId : mark.record.threadId;
+        const beforeId = mark.kind === "offer" ? mark.offer.beforeId : mark.record.beforeId;
+        const thread = threads.find((other) => other.id === threadId);
+        const before = threads.find((other) => other.id === beforeId);
+        if (!thread || !before) return null;
+        const asks = raised.asks.get(beforeId) ?? [];
+        const beforeLine = [...(overview.main ? [overview.main] : []), ...listed(overview)].find((line) => line.thread.id === beforeId);
+        return {
+          title: thread.title,
+          beforeTitle: before.title,
+          children: threads.filter((other) => other.parentThreadId === beforeId && other.archivedAt === null && other.id !== threadId).map((other) => other.title),
+          waiting: {
+            asks: asks.length,
+            capabilityRequests: asks.filter((ask) => ask.capability !== null).length,
+            permission: before.hasPendingInteraction,
+            unreadReply: beforeLine !== undefined && (beforeLine.derived.reply !== undefined || beforeLine.derived.unseen !== undefined),
+          },
+        };
+      },
+    },
     setOutcome: async (threadId, outcome) => {
       await signer.call("outcome_set", { threadId, outcome });
     },
@@ -3197,6 +3222,13 @@ export function CowPage({ subPath }: PluginNavPanelProps) {
   const [automationsOpen, setAutomationsOpen] = useState(false);
   const { read: automations, reload: reloadAutomations } = useAutomations(snapshot.threads, automationsOpen);
   const runIds = useMemo(() => runThreadIds(automations), [automations]);
+  // Offers to take a place and places taken: a line's mark, and the threads with no parent listed under Main.
+  const placeState = usePlaces();
+  const placeMarksNow = useMemo(() => placeMarks(placeState), [placeState]);
+  const beside = useMemo(() => {
+    const projectId = snapshot.threads.find((thread) => thread.id === mainId)?.projectId;
+    return mainId === null || projectId === undefined ? [] : besideMain(placeState, mainId, projectId);
+  }, [placeState, snapshot.threads, mainId]);
 
   const underMain = useMemo(
     () =>
@@ -3206,8 +3238,8 @@ export function CowPage({ subPath }: PluginNavPanelProps) {
           // Main's own are its note of what is next and what it has not started.
           // An automation's runs are read as the threads under Main are: an open ask of one's is the person's.
           // So may a thread archived from Outside Main: its note says whether it was.
-          [...new Set([mainId, ...descendantIds(snapshot.threads, mainId, now - LIMITS.archivedListedMs), ...archivedOutsideIds(snapshot.threads, mainId, now - LIMITS.archivedListedMs), ...runIds])],
-    [snapshot.threads, snapshot.status, mainId, now, runIds],
+          [...new Set([mainId, ...descendantIds(snapshot.threads, mainId, now - LIMITS.archivedListedMs), ...archivedOutsideIds(snapshot.threads, mainId, now - LIMITS.archivedListedMs), ...runIds, ...beside])],
+    [snapshot.threads, snapshot.status, mainId, now, runIds, beside],
   );
   const parks = useParks(underMain, signer);
   const notes = parks.notes;
@@ -3235,7 +3267,7 @@ export function CowPage({ subPath }: PluginNavPanelProps) {
             mainId,
             // Main is the page's heading and is never parked.
             (thread) =>
-              derive(
+              withPlace(derive(
                 thread,
                 snapshot.activity.get(thread.id),
                 now,
@@ -3246,7 +3278,7 @@ export function CowPage({ subPath }: PluginNavPanelProps) {
                 { asks: raised.asks.get(thread.id) ?? [], brief: raised.briefs.get(thread.id) ?? null, delivered: raised.delivered.get(thread.id), outside: caps.outside.get(thread.id) },
                 parks.waits.get(thread.id),
                 thread.id === mainId ? null : parks.keeps.get(thread.id),
-              ),
+              ), placeMarksNow.get(thread.id), thread.archivedAt !== null),
             now,
             {
               note: (id) => parks.nexts.get(id)?.text ?? null,
@@ -3256,9 +3288,10 @@ export function CowPage({ subPath }: PluginNavPanelProps) {
               otherMains: mains.otherMains,
               automations,
               archivedOutside: (id) => parks.archives.get(id)?.outside === true,
+              beside,
             },
           ),
-    [snapshot, mainId, projects, notes, parks.archives, parks.dismissals, parks.seen, parks.nexts, parks.todos, parks.waits, parks.keeps, staying, raised.asks, raised.briefs, raised.delivered, caps.outside, mains.otherMains, automations, now],
+    [placeMarksNow, beside, snapshot, mainId, projects, notes, parks.archives, parks.dismissals, parks.seen, parks.nexts, parks.todos, parks.waits, parks.keeps, staying, raised.asks, raised.briefs, raised.delivered, caps.outside, mains.otherMains, automations, now],
   );
 
   useEffect(() => {

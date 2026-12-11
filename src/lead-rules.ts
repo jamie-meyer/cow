@@ -175,11 +175,26 @@ export interface LeadRulesDeps {
   warn: (text: string) => void;
   /** Whether this thread's first message began with WORKER BRIEF. Absent: none did. */
   workerBrief?: (threadId: string) => boolean;
+  /**
+   * For a thread the person started to continue a Main or a project, while
+   * cow asks them whether it takes its place: that thread's title. Null for
+   * any other thread. Absent: none is.
+   */
+  offered?: (threadId: string) => string | null;
+  /** The added text for such a thread (rules/offered.md), with `{title}` for the title; null when it could not be read. */
+  offeredRules?: string | null;
+}
+
+/** The added text for a thread offered to take a place, with its title put in. */
+export function offeredText(rules: string, title: string): string {
+  return rules.trim().replaceAll("{title}", title.replace(/\s+/g, " ").trim());
 }
 
 export function createLeadRules(deps: LeadRulesDeps) {
   const workerBrief = deps.workerBrief ?? (() => false);
-  const gave = (threadId: string): boolean => deps.settings().enabled && deps.rules !== null && leadFor(deps.store.facts(threadId), workerBrief(threadId));
+  const offered = (threadId: string): string | null => deps.offered?.(threadId) ?? null;
+  const gave = (threadId: string): boolean =>
+    deps.settings().enabled && deps.rules !== null && (leadFor(deps.store.facts(threadId), workerBrief(threadId)) || offered(threadId) !== null);
   return {
     /** Whether cow gives this thread the lead rules. */
     gave,
@@ -192,7 +207,11 @@ export function createLeadRules(deps: LeadRulesDeps) {
       return leadFor(facts, workerBrief(threadId)) ? null : "worker-brief";
     },
     instructions(threadId: string): string | null {
-      return gave(threadId) ? rulesWith(deps.rules!, deps.settings().extra) : null;
+      if (!gave(threadId)) return null;
+      const rules = rulesWith(deps.rules!, deps.settings().extra);
+      // A thread offered to take a place is told, after the rules, that it is not that thread until the person says so.
+      const title = offered(threadId);
+      return title !== null && deps.offeredRules ? `${rules}\n\n${offeredText(deps.offeredRules, title)}` : rules;
     },
     /** Before a message reaches the agent: a thread's first message that is a project brief is recorded. Always lets it through. */
     async dispatch(facts: DispatchFacts): Promise<{ action: "proceed" }> {

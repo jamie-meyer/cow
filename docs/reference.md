@@ -2525,7 +2525,9 @@ The page proves it is yours with a signature.
   `i`); answering an ask, or closing one as already answered in chat;
   marking a reply as seen and taking that back; dismissing what bb refused
   a thread and taking that back; marking a brief as read; recording which
-  thread is a project's Main, which is where a new window starts; deleting
+  thread is a project's Main, which is where a new window starts; letting a
+  thread take the place of a Main or a project, finishing or undoing that,
+  or saying it is only a reference (`place_decide`); deleting
   one of bb's automations; saying what a worker came to, for the ledger;
   approving a workspace file's content (`workspace_approve`, which carries
   the hash of the content shown) or dismissing its notice
@@ -2611,7 +2613,7 @@ agent and stop no other.
 
 | Method | What it does | Meant for an agent? | What an agent calling it could hide from you or change |
 | --- | --- | --- | --- |
-| `main_state`, `notes_list`, `asks_list`, `brief_get`, `brief_marks`, `caps_state`, `caps_log`, `keys_state`, `automations_read`, `card_read`, `merge_read`, `ledger_read`, `watch_read` | read: the recorded Mains, cow's notes on threads (parks, archive reasons, dismissals, what is next, work not started, replies seen, project marks, waits, keeps), asks, briefs, capabilities, the log, the keys, bb's automations, a thread's context card, merge-readiness (it may start the read-only git commands of [Merge-readiness](#merge-readiness), at most once per environment every 30 seconds), the ledger, the caps and stuck-check marks and notices | yes: `bb cow status`, `asks`, `brief show`, `caps`, `ledger` read the same | nothing. They change nothing |
+| `main_state`, `notes_list`, `asks_list`, `brief_get`, `brief_marks`, `caps_state`, `caps_log`, `keys_state`, `automations_read`, `card_read`, `merge_read`, `ledger_read`, `watch_read`, `place_state` | read: the open offers to take a place and the places taken, the recorded Mains, cow's notes on threads (parks, archive reasons, dismissals, what is next, work not started, replies seen, project marks, waits, keeps), asks, briefs, capabilities, the log, the keys, bb's automations, a thread's context card, merge-readiness (it may start the read-only git commands of [Merge-readiness](#merge-readiness), at most once per environment every 30 seconds), the ledger, the caps and stuck-check marks and notices | yes: `bb cow status`, `asks`, `brief show`, `caps`, `ledger` read the same | nothing. They change nothing |
 | `signed` | carries out one of your actions when the call is signed by an enrolled key | no | nothing without a signature: an unsigned or forged call is refused and changes nothing |
 | `key_enrol` | presents a key. With none enrolled it is enrolled; otherwise it becomes a request | no, but any caller can | on a cow with no key enrolled, it becomes the enrolled key, and your page then says in red that it is not: see "If something else enrolled first". Otherwise it adds a request to your queue under a name of its choosing, at most 8 at a time, and can do nothing until you approve it |
 | `park_set` | writes or removes a thread's park note, with none of the CLI's checks | the page's `p` and `r`; an agent uses `bb cow park` and `resume` | **parking takes a line out of your queue.** The thread leaves the tree with every thread under it. What it waited on you for (a reply, a failure, a refusal, a brief, a decision made outside cow) stops waiting, and so does everything that threads under it waited on you for, except their open asks. Still visible: the line is on the Parked shelf with the reason given, how long, and how many threads went with it; its own open ask, and those of threads under it, stay in the queue; and it returns to the queue on its pick-up date, or every four weeks without one. A caller can set that date far ahead, and can change the reason or the date of a park you made. This method leaves no trace in the queue or the log, unlike `bb cow park`. Removing a note only puts a line back |
@@ -2856,6 +2858,7 @@ a thread, its records go.
 | `workerRulesExtra` | empty | text added after the worker rules on this machine only, for what differs between machines |
 | `leadRules` | on | give every project (a Main, a marked thread, a thread with threads under it, but not an unmarked `WORKER BRIEF` thread) and a `PROJECT BRIEF` thread the rules for asking. Off: no thread is given them, no thread is recorded for a `PROJECT BRIEF`, and a worker that is a Main or a project is given the worker rules, as in 0.2.28. A `PROJECT BRIEF` thread started while it was off stays unrecorded when it is turned on again |
 | `leadRulesExtra` | empty | text added after the rules for asking on this machine only |
+| `placeOffers` | on | notice a thread that continues a Main or a project, and offer it that thread's place: see [Taking a place](#taking-a-place). Off: nothing is noticed, no offer is shown, `place_decide` refuses to take or finish a place, and no thread is given rules/offered.md. A place already taken can still be undone |
 
 **Seeing it.** `bb cow status --json` gives every line, Outside Main's too,
 `workerRules` and `leadRules`: true when cow gives that thread those rules
@@ -2883,6 +2886,101 @@ cow's own storage, not in the thread's metadata, so a thread cannot rewrite
 it through bb's metadata calls; any plugin, and anyone who can write bb's
 database, can. The project mark itself is in the thread's metadata, as it
 always was.
+
+## Taking a place
+
+A thread started to continue a Main or a project can take its place, when
+the person says so on cow's page. The code is in `src/place/`.
+
+**Noticing.** In the `message.dispatch` hook, for a thread's first message
+(status `pending`, attempt `start-turn`, initiator not `system`): when its
+first non-empty line begins `Continue from @thread:<id>` (anything may
+follow on the line), `<id>` is not the thread itself, the thread did not
+begin with `WORKER BRIEF` or `PROJECT BRIEF`, and `<id>` is, in the same bb
+project, the chosen Main or a project (marked, with threads under it, or a
+`PROJECT BRIEF` thread), cow records an offer. Only that first line counts:
+the words lower down, quoted, in a later message or anywhere else do not.
+Nothing moves. The hook looks the named thread up with one
+`threads.list`, only when cow already knows it as a Main or a project, and
+records the offer in memory before it answers, so the first turn's
+instructions see it.
+
+**Who started it.** bb's hook says who sent the first message:
+`initiator` is `user` for a message the person sent, which is how the app's
+Hand off to new thread starts the new thread, with no sender thread; it is
+`agent`, with the spawning thread as `senderThreadId`, for `bb thread spawn`
+run by an agent. Only a `user` first message gets rules from its first turn:
+[rules/lead.md](../rules/lead.md) and, after them, the added text of
+[rules/offered.md](../rules/offered.md) with the old thread's title put in.
+An agent's gets nothing from this until the person says yes; then, as for
+any project or Main, the rules for asking come with its next session. A
+"only a reference" answer ends both from its next session, unless the
+thread is a project for another reason.
+
+**On the page.** An open offer puts the new thread's line in the queue,
+saying “continues “<title>” (Main, or a project): let it take its place?
+press a”. A thread with no parent that is offered the place of a thread of
+Main's bb project is listed directly under Main while the offer is open, so
+it is in the queue and not under Outside Main. `a` opens the card; `1`
+takes the place, `2` says it is only a reference, `Esc` leaves it. Both
+answers are the signed action `place_decide`
+(`{ threadId, beforeId, answer }`, answer `take` or `reference`), and are
+logged.
+
+**Taking it**, in order, with a record saved after each step:
+
+1. Checks: both threads exist and are not archived; same bb project;
+   neither is under the other; the thread before is still the chosen Main or
+   a project; for a Main, the new thread has no parent. A failed check is
+   refused with its reason (`cannot_take`), and nothing is changed.
+2. The role: `main_choose`'s own change, the bb project's Main becoming the
+   new thread; or, for a project, cow's project mark on the new thread, when
+   it had none.
+3. The place: for a project, `threads.update` with the old thread's parent
+   and notifications when either differs, then `threads.update` with its
+   section when that differs (bb gives a moved thread its new parent's
+   section, so the section is set alone, after). For a Main, only the section.
+4. The threads under it: each thread under the thread before that is not
+   archived and not hidden, oldest first, with `threads.update` to the new
+   parent and its own notifications. Cow's notes on each (parked, next,
+   waiting, kept, outcomes) are on the thread and go with it. Archived ones
+   stay.
+5. The titles: `threads.update` of the new thread's title to the old title,
+   then of the old thread's to “<title> (previous)”.
+6. The message: one `threads.send` to the new thread, beginning
+   “From cow, not the user:”, with its role, the threads now under it, and
+   what did not come (asks, capabilities, permission requests and history
+   stay with the thread before; ask again for a capability).
+
+Nothing is archived, stopped or deleted, and no ask, capability or
+permission is touched. A Main's thread before has no parent: it is listed
+directly under the new Main, on the page and in `bb cow status`, without a
+link in bb, so that bb neither notifies nor archives it with Main; its own
+asks, requests and unread reply stay on its line, in the queue.
+
+**A step that fails** stops the move: the record says which steps were done
+and which failed. The new thread's line is in the queue with that, and `a`
+then `1` (`place_decide` with `finish`) runs the steps not done, `2`
+(`undo`) takes back the ones done.
+
+**Undo** (`u` on the page, for as long as its other undoable actions can be
+undone; `place_decide` with `undo`) takes the steps back, last first: a
+`threads.send` telling the new thread; both titles back; each moved thread
+back to its parent and notifications, then its section; the new thread back
+to its parent and notifications, then its section (for a Main, the section
+only); then Main back to the thread it was, if it is still the new one, or
+the project mark off, if the move set it. A thread archived or deleted
+since is skipped with a note. A step that fails to come back leaves the
+record part-way, as above.
+
+**Status.** In `bb cow status`, a line says `[offered to take the place of
+“<title>” (<id>), Main: the person answers on cow's page]`, `[took the
+place of “<title>” (<id>), a project]`, or, on the thread before, `[its
+place was taken by <id>]`; in `--json`, the same as `place` with `offer`,
+`tookPlaceOf` or `placeTakenBy`. No command takes a place.
+
+**Not a security boundary.** Any thread can begin a thread with that line;
+the offer is only shown. Only the signed action moves anything.
 
 ## The CLI, for agents
 

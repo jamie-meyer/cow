@@ -47,6 +47,7 @@ import { type StatusReport, statusReport } from "./status.ts";
 import { type Line, archivedOutsideIds, buildOverview, descendantIds, lineOf, projectIds, workerShaped } from "./tree.ts";
 import { NOT_UNDER_MAIN, insteadFromCli, verbBlocked } from "./verbs.ts";
 import { archivePlace } from "./outside.ts";
+import { NO_PLACES, type PlaceState, besideMain, placeMarks, withPlace } from "./place/place.ts";
 import { type TraceAction, type TraceInput, parkWaitedOn } from "./traces.ts";
 
 /** bb reads plugin metadata for at most this many threads per request. */
@@ -161,6 +162,8 @@ export interface RaisedSource {
   marks(threadIds: readonly string[]): Promise<ReadonlyMap<string, BriefMark>>;
   /** Thread id to the decisions on its permission requests that were made outside cow and are not acknowledged. */
   outside?(): Promise<ReadonlyMap<string, readonly OutsideFlag[]>>;
+  /** The offers to take a place, and the places taken: see place/place.ts. */
+  places?(): Promise<PlaceState>;
   /** bb's automations and their latest runs, for the overview's Automations section. */
   automations?(): Promise<AutomationsRead>;
   /** Record a trace: an agent took something out of the person's queue. */
@@ -420,8 +423,9 @@ export function createActions(
     const briefs = raised ? await raised.marks([...wanted]) : new Map<string, BriefMark>();
     const delivered = (await raised?.delivered?.()) ?? new Map<string, readonly number[]>();
     const outside = (await raised?.outside?.()) ?? new Map<string, readonly OutsideFlag[]>();
+    const places = placeMarks((await raised?.places?.().catch(() => NO_PLACES)) ?? NO_PLACES);
     const deriveThread = (isRoot: (id: string) => boolean) => (thread: ThreadFacts) =>
-      derive(
+      withPlace(derive(
         thread,
         activity.get(thread.id),
         now,
@@ -434,7 +438,7 @@ export function createActions(
         noted.waits[thread.id],
         // The page's heading is never kept, as it is never parked.
         isRoot(thread.id) ? null : noted.keeps[thread.id],
-      );
+      ), places.get(thread.id), thread.archivedAt !== null);
     const plans = {
       note: (id: string) => noted.nexts[id]?.text ?? null,
       todos: (id: string) => noted.todos[id] ?? [],
@@ -682,7 +686,12 @@ export function createActions(
     async status(mainId, projectId) {
       const id = await mainOf(mainId, projectId);
       const automations = (await raised?.automations?.().catch(() => NO_AUTOMATIONS)) ?? NO_AUTOMATIONS;
-      const seen = await look(id, runThreadIds(automations));
+      // A thread with no parent that waits on the person here: one offered to take a place, or a Main's thread before.
+      const placed = (await raised?.places?.().catch(() => NO_PLACES)) ?? NO_PLACES;
+      const mainProject = (await readMains().catch(() => ({ mains: {} as Record<string, string> }))).mains;
+      const projectOf = Object.entries(mainProject).find(([, main]) => main === id)?.[0] ?? null;
+      const beside = projectOf === null ? besideMain(placed, id, "") : besideMain(placed, id, projectOf);
+      const seen = await look(id, [...runThreadIds(automations), ...beside]);
       if (seen.root.archivedAt !== null) {
         const title = seen.root.title.trim() || id;
         throw new CowError(
@@ -693,7 +702,7 @@ export function createActions(
       }
       const mains = await readMains();
       const otherMains = new Set(Object.values(mains.mains).filter((other) => other !== id));
-      const overview = buildOverview(seen.threads, id, seen.deriveThread((other) => other === id), seen.now, { ...seen.plans, otherMains, automations });
+      const overview = buildOverview(seen.threads, id, seen.deriveThread((other) => other === id), seen.now, { ...seen.plans, otherMains, automations, beside });
       // A thread outside Main names its project when it is another one; without the names, its id.
       const projectNames = await Promise.resolve()
         .then(() => bb.sdk.projects.list())

@@ -25,7 +25,11 @@ import { registerSigning, sha256Hex } from "./src/signing/backend.ts";
 import { capCommands } from "./src/caps/cli.ts";
 import { automationRunCommands, cowCli } from "./src/cli.ts";
 import { createWorkerRules, createWorkerStore, readRules } from "./src/worker-rules.ts";
-import { createLeadRules, createLeadStore, createRules } from "./src/lead-rules.ts";
+import { createLeadRules, createLeadStore, createRules, isProjectBrief } from "./src/lead-rules.ts";
+import { isWorkerBrief } from "./src/worker-rules.ts";
+import { registerPlaces } from "./src/place/backend.ts";
+import type { Places } from "./src/place/service.ts";
+import { NO_PLACES } from "./src/place/place.ts";
 import { listThreads, toFacts } from "./src/activity.ts";
 import { AUTOMATION_RUNS_CHANGED, type StartedStore, createStartedStore } from "./src/automation-runs.ts";
 import {
@@ -224,6 +228,24 @@ export default async function plugin(bb: BbPluginApi) {
   const leadStore = createLeadStore(bb.storage.kv);
   await leadStore.load().catch((cause: unknown) => bb.log.warn(`could not read which threads talk with the person: ${String(cause)}`));
   leadStore.setMains(Object.values((await readState().catch(() => ({ mains: {} }))).mains));
+  // Taking a place: a thread whose first line is `Continue from @thread:<id>`, where that thread is a Main or a
+  // project, is offered to take its place; the person answers on the page with a signed call. See src/place/.
+  const placeSettings = bb.settings.define({
+    placeOffers: {
+      type: "boolean",
+      label: "Offer a thread started to continue a Main or a project its place",
+      description:
+        "A thread whose first message begins with the line “Continue from @thread:<id>” (bb's Hand off to new thread), where that thread is a Main or a project, is offered on cow's page to take its place: its role, its place in the tree, the threads under it and its title. Only your answer there does it. While it waits, a thread you started that way is told so in its rules. Off: nothing is noticed or offered, and no place can be taken; one already taken can still be undone.",
+      default: true,
+    },
+  });
+  let placeOn = (await placeSettings.get()).placeOffers;
+  placeSettings.onChange((next) => {
+    placeOn = next.placeOffers;
+  });
+  let places: Places | null = null;
+  const offeredRulesText = readRules(new URL("./rules/offered.md", import.meta.url));
+  if (offeredRulesText === null) bb.log.warn("could not read rules/offered.md: a thread offered to take a place is not told so");
   const leadRulesText = readRules(new URL("./rules/lead.md", import.meta.url));
   if (leadRulesText === null) bb.log.warn("could not read rules/lead.md: no thread is given its rules for asking the person");
   const leadRules = createLeadRules({
@@ -233,18 +255,23 @@ export default async function plugin(bb: BbPluginApi) {
     now: Date.now,
     warn: (text) => bb.log.warn(text),
     workerBrief: (threadId) => workerStore.has(threadId),
+    offered: (threadId) => places?.offeredTitle(threadId) ?? null,
+    offeredRules: offeredRulesText,
   });
   const rules = createRules(leadRules, workerRules);
   bb.agents.contributeInstructions(({ threadId }) => rules.instructions(threadId));
   bb.experimental_hooks.on("message.dispatch", async (context) => {
     try {
-      return await rules.dispatch({
+      const facts = {
         threadId: context.thread.id,
         status: context.thread.status,
         attempt: context.attempt,
         initiator: context.initiator,
         text: context.input.text,
-      });
+      };
+      // Both are waited for: what they record in memory is in force for the first turn's instructions.
+      await Promise.all([rules.dispatch(facts), places?.dispatch({ ...facts, projectId: context.thread.projectId }).catch(() => undefined)]);
+      return { action: "proceed" as const };
     } catch {
       return { action: "proceed" };
     }
@@ -318,6 +345,7 @@ export default async function plugin(bb: BbPluginApi) {
       return found;
     },
     openAsks: () => attention.asks.list(),
+    places: async () => places?.state() ?? NO_PLACES,
     automations: automations.read,
     trace: async (input) => {
       await caps.trace(input);
@@ -356,6 +384,24 @@ export default async function plugin(bb: BbPluginApi) {
       return next;
   };
 
+  places = await registerPlaces(bb, {
+    kv: bb.storage.kv,
+    enabled: () => placeOn,
+    mains: async () => (await readState()).mains,
+    chooseMain,
+    mark: async (threadId) => (await actions.notes([threadId])).projects[threadId] ?? null,
+    setMark: (threadId, mark) => actions.setProject(threadId, mark),
+    lead: (threadId) => {
+      const facts = leadStore.facts(threadId);
+      return { main: facts.main, project: facts.marked || facts.head, projectBrief: facts.projectBrief };
+    },
+    brief: (threadId, text) => workerStore.has(threadId) || isWorkerBrief(text) || isProjectBrief(text),
+    log: async (entry, by) => {
+      await log.append({ kind: "place", ...entry, what: entry.what.slice(0, 2000) }, by);
+    },
+  });
+  const placesNow = places;
+
   // Which Main a new window starts on decides whose queue it shows, so recording it is the person's too.
   // Marking a reply as seen, dismissing a refusal and marking a brief as read take a line out of the
   // person's queue, so they are the person's: reached only as signed calls, never as methods here.
@@ -372,7 +418,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (cause instanceof CowError) throw new Refusal(cause.code, cause.message, cause.hint);
       throw cause;
     }
-  }, workspaces, limits, watch);
+  }, workspaces, limits, watch, placesNow);
 
   bb.rpc.register(rpcContract, {
     usage_read: ({ fresh }) => limits.report(fresh === true),
@@ -441,6 +487,7 @@ export default async function plugin(bb: BbPluginApi) {
     void startedStore.forget(thread.id).catch(() => undefined);
     void workerStore.forget(thread.id).catch(() => undefined);
     void leadStore.forget(thread.id).catch(() => undefined);
+    void placesNow.forget(thread.id).catch(() => undefined);
     void actions.forget(thread.id).catch((cause: unknown) => bb.log.warn(`could not forget the deleted thread ${thread.id}: ${String(cause)}`));
   });
   // A thread made under another makes that one a project, for its rules from its next session.

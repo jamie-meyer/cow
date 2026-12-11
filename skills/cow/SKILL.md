@@ -231,6 +231,18 @@ update a branch because of it unless the user asks.
   such as "brief disputed: 1 contradicted".
 - An ask of a thread under a parked or kept thread is under "Waiting on the
   user" too, ending "under parked “…”" or "under kept “…”".
+- A thread started to continue a Main or a project (its first line is
+  `Continue from @thread:<id>`, as bb's Hand off to new thread writes it)
+  is offered that thread's place, and its line says "[offered to take the
+  place of “…” (…), Main: the person answers on cow's page]" (`place.offer`
+  in `--json`). Only the user takes a place, on the page: no command does
+  it, so do not move threads, mark projects, choose a Main, rename threads
+  or answer the other thread's asks to do it yourself. After, the new thread
+  says "[took the place of “…” (…)]" (`place.tookPlaceOf`) and the thread
+  before, now titled "… (previous)", says "[its place was taken by …]"
+  (`place.placeTakenBy`); its asks, requests and capabilities stay with it.
+  A Main's thread before is listed under the new Main though it has no
+  parent in bb.
 - "Taken out of the user's queue by an agent, not yet acknowledged by the
   user" lists, when there are any, the parks, withdrawals and closes of
   threads under this Main that the user is being shown.
