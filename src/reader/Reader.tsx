@@ -13,7 +13,7 @@ import { FileSource, type Loaded, type OpenTarget } from "./files.ts";
 import { PLAIN_ABOVE, fileKind, formatSize, textLines, viewerPath } from "./kind.ts";
 import { type FileRef, type LineRange, ROOT_LABEL, copyText, parseDocLink } from "./link.ts";
 import { type Motion, ReaderKeys, moveCursor, scrollToShow } from "./move.ts";
-import { type Box, type Row, collectRows, matchBoxes, rowBox, rowLineNumber } from "./rows.ts";
+import { type Box, type Row, collectRows, matchBoxes, redrawn, rowBox, rowLineNumber, sameRows, viewerRoots } from "./rows.ts";
 import { findMatches, firstMatch, stepMatch } from "./search.ts";
 import { Freshness, clockTime } from "./fresh.ts";
 import { jumpScroll, restingTop, scrollerOf } from "../scroll.ts";
@@ -221,9 +221,29 @@ function Sheet({
     const content = contentRef.current;
     if (!content) return;
     let last = -1;
+    let before: Row[] = [];
+    /** bb's viewers draw inside shadow roots, each watched once it is there. */
+    const watched = new Set<ShadowRoot>();
+    let frame: number | null = null;
+    const redraws = new MutationObserver((records) => {
+      if (frame !== null || !redrawn(records)) return;
+      // One read for all the changes of a frame.
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        collect();
+      });
+    });
     const collect = () => {
       const found = collectRows(content);
+      // The same count and height can be new elements: bb draws a file again when its highlighting changes.
+      const replaced = !sameRows(before, found);
+      before = found;
       rows.current = found;
+      for (const root of viewerRoots(content)) {
+        if (watched.has(root)) continue;
+        watched.add(root);
+        redraws.observe(root, { childList: true, subtree: true });
+      }
       const scroller = scrollRef.current;
       if (keepScroll.current !== null && found.length > 0 && scroller && mode !== "loading") {
         scroller.scrollTop = keepScroll.current;
@@ -232,16 +252,19 @@ function Sheet({
       const height = Math.round(content.getBoundingClientRect().height);
       // A new count, or a new height, is a new layout to mark.
       const stamp = found.length * 1_000_003 + height;
-      if (stamp !== last) {
+      if (stamp !== last || replaced) {
         last = stamp;
         setVersion((value) => value + 1);
       }
     };
+    redraws.observe(content, { childList: true, subtree: true });
     collect();
     const observer = new ResizeObserver(collect);
     observer.observe(content);
     const timers = [60, 200, 500, 1000, 2000].map((ms) => setTimeout(collect, ms));
     return () => {
+      redraws.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
       observer.disconnect();
       timers.forEach(clearTimeout);
     };

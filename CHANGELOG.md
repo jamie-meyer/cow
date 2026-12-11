@@ -4,6 +4,43 @@ What changed for someone who uses cow. Versions are tags in this repository:
 `v0.2.1` is the commit `bb plugin install` gives you for a range that allows
 0.2.1.
 
+## 0.2.36
+
+cow on bb 0.52: refused commands are seen again, a write that waits on you
+names its file, and a link to lines marks them without a key.
+
+- **What was broken.** With cow 0.2.35 and earlier on bb 0.52, three things
+  did not work. bb 0.52 reworded the message it refuses a command with
+  ("bb's folder sandbox allows work inside the thread's folders only",
+  where it said "workspace"), and cow knew a refusal only by the old words:
+  a command bb refused on a turn an agent started was not shown as blocked
+  and nothing reached your queue. bb 0.52's timeline keeps only the latest
+  version of a tool call, and for a write waiting on you that version
+  names no file: the permission card said bb had not said which file, and
+  a capability for a directory never covered the write, so you were asked
+  anyway. And a file opened at given lines (`README.md:40-44`) showed no
+  marked lines and no cursor until a key was pressed.
+- **What it does now.** A refusal is matched on the part of bb's message
+  that both wordings share, so the old one is still recognised; the
+  limits in the README say this rests on bb's wording. When the timeline
+  names no file for a waiting write, cow reads it from the thread's events,
+  where bb named it when the write began, for the card and for the
+  capability check alike; the timeline's row is still used when it names
+  one. bb gives no diff there, so the card shows the file and says the
+  change itself is not known yet: it never shows a diff that is not the
+  pending one. The reader measures and marks the lines again whenever the
+  lines drawn are replaced, which bb's viewer does when its highlighting
+  changes; no new timer.
+- **Still not known.** Why the marks were missing was worked out from bb's
+  code, not seen in a browser; the end-to-end run settles it. Whether
+  bb 0.52's timeline has a row with the file for a waiting write is read
+  from bb's code too; the end-to-end run now prints, for each waiting
+  write, whether it had one. Holding `j` in the list moves the view a
+  little on every frame, by cow's code and its tests; the end-to-end check
+  that judges it on a real browser has not yet run on one that draws
+  enough frames, and now prints each frame's scroll position beside when
+  the cursor moved and when each key arrived.
+
 ## 0.2.35
 
 A thread started to continue a Main or a project can take its place, when

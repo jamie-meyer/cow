@@ -60,6 +60,46 @@ export function collectRows(container: HTMLElement): Row[] {
   return blocks.map((el) => ({ els: [el], text: el.textContent ?? "" }));
 }
 
+/**
+ * Whether two reads of what is drawn found the same elements. bb's viewers
+ * draw a file again when their highlighting changes, replacing every line
+ * with one of the same size: the count and height stay, the elements do not,
+ * and marks measured from the old ones are measured from nothing.
+ */
+export function sameRows(a: readonly Row[], b: readonly Row[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    const before = a[index]!.els;
+    const after = b[index]!.els;
+    if (before.length !== after.length || before.some((el, at) => el !== after[at])) return false;
+  }
+  return true;
+}
+
+/** The shadow roots bb's viewers draw in: changes inside one are not seen from the page. */
+export function viewerRoots(container: HTMLElement): ShadowRoot[] {
+  const roots: ShadowRoot[] = [];
+  for (const host of container.querySelectorAll<HTMLElement>("diffs-container")) {
+    if (host.shadowRoot) roots.push(host.shadowRoot);
+  }
+  return roots;
+}
+
+/** The part of a node that can say where it is: itself, or a text's element. */
+interface Placed {
+  closest?: (selector: string) => unknown;
+  parentElement?: { closest: (selector: string) => unknown } | null;
+}
+
+/** Whether some of these changes are to what is drawn, not only to cow's own marks over it. */
+export function redrawn(records: readonly { target: unknown }[]): boolean {
+  return records.some((record) => {
+    const target = record.target as Placed | null;
+    const el = typeof target?.closest === "function" ? (target as { closest: (selector: string) => unknown }) : (target?.parentElement ?? null);
+    return el === null || !el.closest("[data-cow-rd-layer]");
+  });
+}
+
 export interface Box {
   top: number;
   left: number;

@@ -7,6 +7,8 @@ import {
   confirmPermission,
   emptyPermissionDraft,
   fileChanges,
+  fileChangesFromEvents,
+  pendingFileChanges,
   grantText,
   permissionSummary,
   reasonText,
@@ -166,4 +168,68 @@ test("the file and diff of a change come from the timeline row of the same tool 
     { path: "/tmp/cow-test/cow.txt", change: "add", diff: "--- /dev/null\n+++ b/tmp/cow-test/cow.txt\n+cow\n" },
   ]);
   assert.deepEqual(fileChanges(rows, "none"), []);
+});
+
+// A write that waits on the person, as bb 0.52 records it: the item starts
+// naming the file, starts again with no changes while it waits, and
+// completes with the diff only once it is decided.
+const waitingWrite = (itemId: string, path: string) => [
+  {
+    seq: 51,
+    type: "item/started",
+    data: { item: { type: "fileChange", id: itemId, changes: [{ path, kind: "add" }], status: "pending", approvalStatus: null } },
+  },
+  { seq: 52, type: "system/interaction/lifecycle", data: { interaction: { id: "pint_1", status: "pending" } } },
+  {
+    seq: 53,
+    type: "item/started",
+    data: { item: { type: "fileChange", id: itemId, changes: [], status: "pending", approvalStatus: "waiting_for_approval" } },
+  },
+];
+
+test("a waiting write's file comes from the thread's events when the timeline has no row for it, with no diff", () => {
+  const events = [
+    ...waitingWrite("item-161", "/tmp/cow-test/one/a.txt"),
+    // Another item's change, with a diff, is not this one's.
+    {
+      seq: 40,
+      type: "item/completed",
+      data: { item: { type: "fileChange", id: "item-150", changes: [{ path: "/tmp/cow-test/b.txt", kind: "add", diff: "+b\n" }] } },
+    },
+  ].reverse();
+  const rowsWithout = [{ workKind: "command", callId: "item-150", command: "ls" }];
+  assert.deepEqual(fileChangesFromEvents(events, "item-161"), [
+    { path: "/tmp/cow-test/one/a.txt", change: "add", diff: "", from: "events" },
+  ]);
+  assert.deepEqual(pendingFileChanges(rowsWithout, events, "item-161"), [
+    { path: "/tmp/cow-test/one/a.txt", change: "add", diff: "", from: "events" },
+  ]);
+  assert.deepEqual(pendingFileChanges(rowsWithout, events, "other"), []);
+  assert.deepEqual(fileChangesFromEvents(["junk", null, { type: "item/started", data: {} }], "item-161"), []);
+});
+
+test("the timeline's row wins over the events when it names the file", () => {
+  const events = waitingWrite("item-107", "/tmp/cow-test/from-events.txt");
+  const rows = [
+    {
+      workKind: "file-change",
+      callId: "item-107",
+      change: { path: "/tmp/cow-test/cow.txt", kind: "add", diff: "+cow\n" },
+    },
+  ];
+  assert.deepEqual(pendingFileChanges(rows, events, "item-107"), [{ path: "/tmp/cow-test/cow.txt", change: "add", diff: "+cow\n" }]);
+});
+
+test("from the events, the newest one that names the file is used, with a diff only if that one carries it", () => {
+  const events = [
+    ...waitingWrite("item-9", "/tmp/cow-test/old.txt"),
+    {
+      seq: 60,
+      type: "item/started",
+      data: { item: { type: "fileChange", id: "item-9", changes: [{ path: "/tmp/cow-test/new.txt", kind: "modify", diff: "-a\n+b\n" }] } },
+    },
+  ];
+  assert.deepEqual(fileChangesFromEvents(events, "item-9"), [
+    { path: "/tmp/cow-test/new.txt", change: "modify", diff: "-a\n+b\n", from: "events" },
+  ]);
 });

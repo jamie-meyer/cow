@@ -28,7 +28,10 @@ import {
   choosePermission,
   confirmPermission,
   emptyPermissionDraft,
+  CHANGE_EVENT_PAGE,
+  CHANGE_EVENT_TYPES,
   fileChanges,
+  fileChangesFromEvents,
 } from "./permission.ts";
 import { type PickUp, parsePickUp } from "./pickup.ts";
 import { ConfirmPrompt, TextPrompt } from "./prompts.tsx";
@@ -636,8 +639,20 @@ export function useVerbs(host: VerbHost): Verbs {
           : current,
       );
     if (ask.subject.kind !== "file_change") return show([]);
+    // bb 0.52's timeline row for a write that waits on the person names no
+    // file; the thread's events still do.
+    const fromEvents = () =>
+      sdk.threads.events
+        .list({ threadId, limit: CHANGE_EVENT_PAGE, order: "desc", types: CHANGE_EVENT_TYPES as never })
+        .then((events) => fileChangesFromEvents(events, ask.itemId), () => []);
     sdk.threads.timeline({ threadId }).then(
-      (timeline) => show(fileChanges((timeline as { rows?: unknown[] }).rows ?? [], ask.itemId)),
+      (timeline) => {
+        const found = fileChanges((timeline as { rows?: unknown[] }).rows ?? [], ask.itemId);
+        return found.length > 0 ? found : fromEvents();
+      },
+      fromEvents,
+    ).then(
+      show,
       // The card then says bb has not named the file.
       () => show([]),
     );

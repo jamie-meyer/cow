@@ -925,7 +925,11 @@ bb's theme. An image is shown. Anything else that is text is shown as text.
 
 While it is open every key is the reader's: none of the page's verbs fire.
 In the search field every letter is text. A link to lines of a Markdown file
-opens it raw, so the lines can be marked; `r` renders it. In rendered
+opens it raw, so the lines can be marked; `r` renders it. The marked lines
+and the cursor are drawn as soon as the file is, without a key: bb's viewer
+draws a file again when its highlighting changes, replacing every line with
+one just like it, and cow measures and marks again whenever the lines drawn
+are replaced, not only when their number or height changes. In rendered
 Markdown and in a diff the cursor moves over what is drawn (blocks, rows),
 and `}` `{` move half a page.
 
@@ -971,7 +975,15 @@ file in …", and the next move reads "grant or deny: press a".
 
 `a` opens the request under the line with everything bb provides: the exact
 command and its working directory, or the file and its diff, and bb's reason
-for asking. Under that are the decisions bb offers, numbered:
+for asking.
+
+The file is not in bb's request; it is in the thread's timeline, on the row
+of the same tool call. bb 0.52 keeps only the latest version of that row,
+and for a write that waits on you the latest names no file. Then cow reads
+the file from the thread's events, where bb named it when the write began.
+bb gives no diff there, so the card shows the file and says the change itself
+is not known yet; it never shows a diff from another version of the write.
+The same paths are what a capability for a directory is checked against. Under that are the decisions bb offers, numbered:
 
 | Decision | Does |
 | --- | --- |
@@ -1064,7 +1076,13 @@ as blocked unless bb refuses it again.
 What cow recognises is what bb does today with the Claude Code provider: a
 command or file change that failed without an approval, on a prompt not sent
 by you, with one of the messages bb refuses with. bb marks a refusal in no
-other way. A denial you made yourself is never shown as a refusal. cow reads
+other way, so this rests on bb's wording. bb 0.49 to 0.51 say "bb's workspace
+sandbox allows work inside the current workspace only", bb 0.52 says "bb's
+folder sandbox allows work inside the thread's folders only"; cow matches the
+part they share, "bb's", one word, "sandbox allows work inside", at the start
+of the message, and the provider's "Path is outside allowed working
+directories". A bb that words it otherwise again is not recognised until cow
+is updated: its refusals go unseen, and nothing else breaks. A denial you made yourself is never shown as a refusal. cow reads
 the latest hundred or so events of a thread, so a refusal further back than
 that in a very long turn is not seen. Refused tools other than the shell and
 file edits are not detected.
@@ -2412,7 +2430,8 @@ that apply to the thread. A request is **covered** only when:
 
 Anything cow cannot read with certainty is not covered: a kind of request
 other than a command or a file change, a file change bb has not named the
-files of, a path or a command outside the grammar above. An uncovered
+files of (in the thread's timeline, or else in its events: see "Permission
+requests"), a path or a command outside the grammar above. An uncovered
 request shows the ordinary permission card, as before. The rule does not
 look at the directory a command runs in.
 

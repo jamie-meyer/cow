@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { z } from "zod";
-import { fileChanges } from "../permission.ts";
+import { CHANGE_EVENT_PAGE, CHANGE_EVENT_TYPES, pendingFileChanges } from "../permission.ts";
 import { CAPS_CHANGED } from "./cap.ts";
 import { logEntrySchema } from "./log.ts";
 import type { LogStore } from "./logstore.ts";
@@ -112,9 +112,13 @@ export function registerCaps(bb: BbPluginApi, log: LogStore): Caps {
     ancestors: async (threadId) => (await bb.sdk.threads.experimental_listAncestors({ threadIds: [threadId] })).threads.find((entry) => entry.threadId === threadId)?.ancestorIds ?? [],
     changedPaths: async (threadId, itemId) => {
       // The request is raised a moment before the change it is about reaches the timeline.
+      // bb 0.52's timeline row for it names no file; the thread's events do.
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const timeline = await bb.sdk.threads.timeline({ threadId });
-        const paths = fileChanges((timeline as { rows?: unknown[] }).rows ?? [], itemId).map((change) => change.path);
+        const [timeline, events] = await Promise.all([
+          bb.sdk.threads.timeline({ threadId }),
+          bb.sdk.threads.events.list({ threadId, limit: CHANGE_EVENT_PAGE, order: "desc", types: CHANGE_EVENT_TYPES as never }).catch(() => []),
+        ]);
+        const paths = pendingFileChanges((timeline as { rows?: unknown[] }).rows ?? [], events, itemId).map((change) => change.path);
         if (paths.length > 0) return paths;
         await wait(350);
       }

@@ -4927,6 +4927,25 @@ const lastApproval = async (id) => {
 };
 const pendingOf = async (id) => (await api(`/threads/${id}/interactions`)).filter((interaction) => interaction.status === "pending");
 
+/**
+ * One line saying, for a write waiting on the person, whether the thread's timeline had a
+ * file-change row for the request's item, and what it carried. bb 0.52's timeline keeps only
+ * an item's latest version, which for a waiting write names no file; cow then reads the file
+ * from the thread's events. Also says where the card took the file from.
+ */
+async function noteWaitingWrite(page, threadId) {
+  const ask = (await pendingOf(threadId)).find((interaction) => interaction.payload?.subject?.kind === "file_change");
+  const itemId = ask?.payload?.subject?.itemId ?? null;
+  if (itemId === null) return console.log(`  note: waiting write: no pending file change on the thread`);
+  const rows = (await api(`/threads/${threadId}/timeline`)).rows.filter((row) => row.callId === itemId);
+  const changeRows = rows.filter((row) => row.workKind === "file-change");
+  const card = await page.eval(`JSON.stringify([...document.querySelectorAll("[data-cow-permission-from]")].map((el) => el.dataset.cowPermissionFrom + (el.querySelector("[data-cow-permission-diff]") ? "+diff" : "")))`);
+  console.log(
+    `  note: waiting write: timeline file-change row for its item: ${changeRows.length > 0 ? "yes" : "no"}` +
+      ` (rows for the item: ${rows.map((row) => `${row.workKind ?? row.kind}${row.change?.path ? ":path" : ""}${row.change?.diff ? ":diff" : ""}`).join(",") || "none"}); the card took it from ${card}`,
+  );
+}
+
 /** Every capability that applies to a fixture is deleted, and every notice about a fixture acknowledged: nothing else is touched. */
 async function clearCaps(ids) {
   if (signer === null) return;
@@ -5234,7 +5253,8 @@ async function capsChecks(page, ids, shot, chooseMain) {
   await sayTo(chead, `write: ${first}`);
   await waitForThread(chead, (t) => t.hasPendingInteraction, "asking to write", 120_000);
   await page.waitFor(`${doing(chead)}.includes("permission to change a file")`, { label: "the request on its line" });
-  await openCard(chead, `!!document.querySelector("[data-cow-permission-diff]")`);
+  await openCard(chead, `!!document.querySelector("[data-cow-permission-file]")`);
+  await noteWaitingWrite(page, chead);
   const saveDigit = await page.eval(`document.querySelector("[data-cow-permission-save]")?.dataset.cowPermissionSave ?? null`);
   check("the permission card offers, after bb's own choices, to allow once and save as a capability", saveDigit === "5" && (await page.eval(`document.querySelectorAll("[data-cow-permission-action]").length`)) === 4, String(saveDigit));
   await page.key(saveDigit);
@@ -5351,7 +5371,8 @@ async function capsChecks(page, ids, shot, chooseMain) {
   await sleep(2500);
   check("a request outside the directory is not allowed: it waits on you, as before", (await pendingOf(chead)).length === 1 && !existsSync(`${other}/x.txt`));
   await page.waitFor(`${doing(chead)}.includes("permission to change a file")`, { label: "the request on its line" });
-  await openCard(chead, `!!document.querySelector("[data-cow-permission-diff]")`);
+  await openCard(chead, `!!document.querySelector("[data-cow-permission-file]")`);
+  await noteWaitingWrite(page, chead);
   check("its ordinary permission card opens", (await page.eval(`document.querySelector("[data-cow-permission-file]")?.dataset.cowPermissionFile`)) === `${other}/x.txt`);
   await page.key("3");
   await page.key("Enter");
@@ -5656,7 +5677,8 @@ async function capsChecks(page, ids, shot, chooseMain) {
   await waitForThread(chead, (t) => t.hasPendingInteraction, "asking, now that it is deleted", 120_000);
   await sleep(2500);
   check("deleted, the next request needs you again", (await pendingOf(chead)).length === 1 && !existsSync(fifth));
-  await openCard(chead, `!!document.querySelector("[data-cow-permission-diff]")`);
+  await openCard(chead, `!!document.querySelector("[data-cow-permission-file]")`);
+  await noteWaitingWrite(page, chead);
   await page.key("3");
   await page.key("Enter");
   await waitForThread(chead, (t) => !t.hasPendingInteraction, "denied", 30_000);
@@ -6339,6 +6361,25 @@ async function main() {
   const contextIds = `JSON.stringify([...document.querySelectorAll(".cow-main [data-cow-context]")].map((el) => el.dataset.cowLine))`;
   const matchCount = `Number(document.querySelector("[data-cow-filter-count]")?.dataset.cowFilterCount ?? -1)`;
   const outsideDrawn = `document.querySelectorAll(".cow-main [data-cow-outside-line]").length`;
+  /**
+   * What the list draws, by section, with what matches `query` loosely counted as cow counts it: lines
+   * in the tree and the sections above Automations, the automations whose names match and their runs,
+   * and the lines Outside Main. Automations are bb's own, so how many match depends on the installation.
+   */
+  const drawnStops = (query = "") => `(() => {
+    const loose = (word, text) => { let at = 0; for (const letter of word) { at = text.indexOf(letter, at); if (at < 0) return false; at += 1; } return true; };
+    const matches = (name) => ${JSON.stringify(query)}.toLowerCase().split(/\\s+/).filter(Boolean).every((word) => loose(word, (name ?? "").toLowerCase()));
+    let section = null;
+    const out = { lines: [], runs: [], automations: 0, outside: 0 };
+    for (const el of document.querySelectorAll(".cow-main [data-cow-section], .cow-main [data-cow-line], .cow-main [data-cow-outside-line], .cow-main [data-cow-automation]")) {
+      if (el.dataset.cowSection !== undefined) section = el.dataset.cowSection;
+      else if (el.dataset.cowAutomation !== undefined) { if (matches(el.querySelector(".cow-title")?.firstChild?.textContent)) out.automations += 1; }
+      else if (el.dataset.cowOutsideLine !== undefined) out.outside += 1;
+      else if (el.dataset.cowContext === undefined) (section === "section:automations" ? out.runs : out.lines).push(el.dataset.cowLine);
+    }
+    return out;
+  })()`;
+  const stopsCounted = (query) => `(() => { const d = ${drawnStops(query)}; return d.lines.length + d.runs.length + d.automations + d.outside; })()`;
   const LINK = "https://example.com/cow-test";
   const note = `jk12 note ${Date.now()} ${LINK}`;
   const hintList = async () =>
@@ -6939,12 +6980,15 @@ async function main() {
     await page.resize(1440, 300);
     await page.key("g");
     await page.key("g");
-    const listView = `(() => { const v = document.querySelector(".cow-main"); if (!v) return null; const c = v.querySelector(".cow-cur"); const vr = v.getBoundingClientRect(); const cr = c?.getBoundingClientRect(); return [v.scrollTop, cr ? cr.top - vr.top : null, cr ? vr.bottom - cr.bottom : null, v.scrollHeight - v.clientHeight]; })()`;
+    const listView = `(() => { const v = document.querySelector(".cow-main"); if (!v) return null; const c = v.querySelector(".cow-cur"); const vr = v.getBoundingClientRect(); const cr = c?.getBoundingClientRect(); return [v.scrollTop, cr ? cr.top - vr.top : null, cr ? vr.bottom - cr.bottom : null, v.scrollHeight - v.clientHeight, c?.dataset.cowLine ?? c?.dataset.cowSection ?? c?.dataset.cowOutsideLine ?? null]; })()`;
     const smooth = await framesSmooth(page);
+    // When each j reached the page, to set beside the frames.
+    await page.eval(`(() => { window.__cowKeyTimes = []; window.__cowKeyTimer = (event) => { if (event.key === "j") window.__cowKeyTimes.push(performance.now()); }; window.addEventListener("keydown", window.__cowKeyTimer, true); return true; })()`);
     const stopList = await sampleFrames(page, listView, { timed: true });
     await holdKey(page, "j", 2000);
     await atRest(page, `document.querySelector(".cow-main").scrollTop`);
     const listTimed = (await stopList()).filter((sample) => sample[1]);
+    const keyTimes = JSON.parse(await page.eval(`(() => { window.removeEventListener("keydown", window.__cowKeyTimer, true); return JSON.stringify(window.__cowKeyTimes); })()`));
     const listFrames = listTimed.map((sample) => sample[1]);
     const cursorFrames = listFrames.filter((frame) => frame[1] !== null);
     const outOfView = cursorFrames.filter((frame) => frame[1] < -1 || frame[2] < -1);
@@ -6956,6 +7000,14 @@ async function main() {
     const moving = listFrames.findIndex((frame, i) => i > 0 && frame[0] !== listFrames[i - 1][0]);
     const lastMove = listFrames.findLastIndex((frame, i) => i > 0 && frame[0] !== listFrames[i - 1][0]);
     const during = lastMove > moving ? lastMove - moving + 1 : 0;
+    if (smooth) {
+      // One line that settles whether the view eases or jumps a line per repeat: each frame's time and
+      // scrollTop, when the cursor's line changed (as a frame saw it), and when each j arrived; ms from the first frame.
+      const t0 = listTimed[0]?.[0] ?? 0;
+      const ms = (time) => Math.round(time - t0);
+      const cursorMoves = listTimed.filter((sample, i) => i > 0 && sample[1][4] !== listTimed[i - 1][1][4]).map((sample) => ms(sample[0]));
+      console.log(`  note: holding j, frames (ms:scrollTop) ${listTimed.map((sample) => `${ms(sample[0])}:${Math.round(sample[1][0] * 10) / 10}`).join(" ")} | cursor moved at ${cursorMoves.join(" ")} | j at ${keyTimes.map(ms).join(" ")}`);
+    }
     check(
       "and the view follows it on many frames, never faster than the cursor goes, nor a line at once",
       listRoom > 100 && listMoves.range > 100 && (!smooth || (listMoves.perMs !== null && listMoves.perMs < 0.6 && listMoves.largest < Math.max(12, 0.6 * listMoves.frameMs) && listMoves.moved >= Math.max(8, during * 0.7))),
@@ -7025,7 +7077,8 @@ async function main() {
 
   await part("filter", {}, async () => {
     // -- filtering the lines --
-    allLines = JSON.parse(await page.eval(treeIds));
+    // The lines of the tree and the sections around it; an automation's runs are bb's, not the fixtures'.
+    allLines = JSON.parse(await page.eval(`JSON.stringify(${drawnStops()}.lines)`));
     await goTo(ids.quiet);
     await page.key("h");
     check("a group is folded before filtering", !(await page.eval(inTree(ids.fails))));
@@ -7072,11 +7125,14 @@ async function main() {
     await page.type("cwtst");
     // Every fixture is a "cow test": the lines on the page match, and so do the
     // other fixtures' Mains, under Outside Main, folded: drawn while they match.
-    await page.waitFor(`${matchCount} === ${allLines.length} + ${outsideDrawn} && ${outsideDrawn} > 0`, { label: "every line matching loosely" });
+    // So may an automation whose name has those letters in order, or its runs:
+    // what the count says is everything drawn that matches, whatever is installed.
+    await page.waitFor(`${matchCount} === ${stopsCounted("cwtst")} && ${outsideDrawn} > 0 && ${drawnStops()}.lines.length === ${allLines.length}`, { label: "every line matching loosely" });
+    const drawnNow = JSON.parse(await page.eval(`JSON.stringify(${drawnStops("cwtst")})`));
     check(
       "a name matches loosely, letters in order; done lines, and lines in a folded section, are searched too",
-      (await page.eval(treeIds)) === JSON.stringify(allLines) && (await page.eval(isCursor(ids.quiet))),
-      `${await page.eval(matchCount)} of ${allLines.length} + ${await page.eval(outsideDrawn)}`,
+      JSON.stringify(drawnNow.lines) === JSON.stringify(allLines) && (await page.eval(matchCount)) === (await page.eval(stopsCounted("cwtst"))) && (await page.eval(isCursor(ids.quiet))),
+      `${await page.eval(matchCount)} of ${drawnNow.lines.length} lines + ${drawnNow.runs.length} automation runs + ${drawnNow.automations} automations + ${drawnNow.outside} outside`,
     );
     await page.key("n", { ctrl: true });
     check("Ctrl+n moves to the next match", await page.eval(isCursor(ids.fails)));
@@ -8077,17 +8133,21 @@ async function main() {
       label: "the file request on its line",
     });
     await page.key("a");
-    await page.waitFor(`!!document.querySelector("[data-cow-permission-diff]")`, { label: "the diff on the card" });
+    await page.waitFor(`!!document.querySelector("[data-cow-permission-file]")`, { label: "the file on the card" });
+    await noteWaitingWrite(page, ids.perms);
     fileCard = JSON.parse(
       await page.eval(`JSON.stringify({
         file: document.querySelector("[data-cow-permission-file]")?.dataset.cowPermissionFile,
+        from: document.querySelector("[data-cow-permission-file]")?.dataset.cowPermissionFrom,
         diff: document.querySelector("[data-cow-permission-diff]")?.textContent ?? "",
         added: document.querySelector("[data-cow-permission-diff] .cow-diff-add")?.textContent.trim(),
+        nodiff: document.querySelector("[data-cow-permission-nodiff]")?.dataset.cowPermissionNodiff ?? null,
       })`),
     );
+    // bb 0.50 gave the diff while the write waited; bb 0.52 names only the file, and the card says the change is not known yet.
     check(
-      "a file change shows the file and its diff",
-      fileCard.file === `${scratch}/cow.txt` && fileCard.added === "+cow",
+      "a file change shows the file, and its diff, or that the change is not known yet",
+      fileCard.file === `${scratch}/cow.txt` && (fileCard.added === "+cow" || (fileCard.diff === "" && fileCard.from === "events" && fileCard.nodiff === "unknown")),
       JSON.stringify(fileCard),
     );
     check(

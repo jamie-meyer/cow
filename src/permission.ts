@@ -184,12 +184,19 @@ export function reasonText(reason: string): string {
   return reason;
 }
 
-/** A file the request would change, read from the thread's timeline. */
+/** A file the request would change, read from the thread's timeline or its events. */
 export interface FileChange {
   path: string;
   /** add, modify, delete, as bb names it. */
   change: string;
+  /** Empty when bb has not given it. */
   diff: string;
+  /**
+   * "events" when the timeline had no row for the change and it was read
+   * from the thread's events: then an empty diff means the change is not
+   * known yet, not that bb gives none.
+   */
+  from?: "events";
 }
 
 /** The file changes of the tool call `itemId`, from a thread's timeline rows. */
@@ -204,6 +211,47 @@ export function fileChanges(rows: readonly unknown[], itemId: string): FileChang
   }
   return changes;
 }
+
+/**
+ * The file changes of the tool call `itemId`, from the thread's
+ * `item/started` and `item/completed` events, in any order.
+ *
+ * bb records a write that waits on the person as two `item/started` events
+ * for the same item: the first names the file, the second has `changes: []`
+ * and `approvalStatus: "waiting_for_approval"`. bb 0.52's timeline keeps only
+ * the latest version of an item, so its row names no file; the events still
+ * do. The newest event that names a file is used, and its diff only if that
+ * event carries one: a diff from anywhere else would not be the pending one.
+ */
+export function fileChangesFromEvents(events: readonly unknown[], itemId: string): FileChange[] {
+  let newest: { seq: number; changes: FileChange[] } | null = null;
+  for (const raw of events) {
+    const event = record(raw);
+    if (!event || (event.type !== "item/started" && event.type !== "item/completed")) continue;
+    const item = record(record(event.data)?.item);
+    if (!item || item.type !== "fileChange" || item.id !== itemId || !Array.isArray(item.changes)) continue;
+    const changes: FileChange[] = [];
+    for (const one of item.changes) {
+      const change = record(one);
+      if (!change || typeof change.path !== "string" || change.path === "") continue;
+      changes.push({ path: change.path, change: text(change.kind), diff: text(change.diff), from: "events" });
+    }
+    if (changes.length === 0) continue;
+    const seq = typeof event.seq === "number" ? event.seq : 0;
+    if (newest === null || seq >= newest.seq) newest = { seq, changes };
+  }
+  return newest?.changes ?? [];
+}
+
+/** The file changes of a pending request: the timeline's row when it names them, else the thread's events. */
+export function pendingFileChanges(rows: readonly unknown[], events: readonly unknown[], itemId: string): FileChange[] {
+  const fromRows = fileChanges(rows, itemId);
+  return fromRows.length > 0 ? fromRows : fileChangesFromEvents(events, itemId);
+}
+
+/** The event kinds `fileChangesFromEvents` reads, and how far back: a request is raised just after its item starts. */
+export const CHANGE_EVENT_TYPES = ["item/started", "item/completed"] as const;
+export const CHANGE_EVENT_PAGE = "200";
 
 /** What the user has done on the card so far. */
 export interface PermissionDraft {

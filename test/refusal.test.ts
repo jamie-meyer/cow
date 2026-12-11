@@ -8,6 +8,7 @@ import {
   confirmBlocked,
   emptyBlockedDraft,
   findRefusals,
+  wasRefused,
   refusalSummary,
   undismissed,
   writeBlocked,
@@ -238,4 +239,29 @@ test("a blocked line can be answered, and archived once its turn has ended", () 
   assert.equal(verbBlocked("archive", line("idle"), false), null);
   assert.equal(verbBlocked("archive", line("active"), false), "its turn is still running");
   assert.equal(verbBlocked("park", line("idle"), false), null);
+});
+
+test("bb's refusal is recognised in the wording of bb 0.49 to 0.51 and of bb 0.52, and a near miss is not", () => {
+  // bb 0.49 to 0.51.
+  assert.equal(wasRefused(SANDBOX), true);
+  // bb 0.52.
+  const FOLDER = "bb's folder sandbox allows work inside the thread's folders only. Stay inside them or explain why extra access is needed.";
+  assert.equal(wasRefused(FOLDER), true);
+  assert.equal(wasRefused(`\n${FOLDER}\n`), true);
+  assert.equal(wasRefused(OUTSIDE), true);
+  // Near misses: a command's own output that only mentions a sandbox, or quotes bb in the middle.
+  assert.equal(wasRefused("the sandbox allows work inside /tmp"), false);
+  assert.equal(wasRefused("error: bb's folder sandbox denied this"), false);
+  assert.equal(wasRefused(`note: ${FOLDER}`), false);
+  assert.equal(wasRefused("bb's two word sandbox allows work inside it"), false);
+});
+
+test("a command refused with bb 0.52's wording blocks the thread as before", () => {
+  const FOLDER = "bb's folder sandbox allows work inside the thread's folders only. Stay inside them or explain why extra access is needed.";
+  const event = command("echo cow", "refused");
+  (event.data.item as { aggregatedOutput: string }).aggregatedOutput = FOLDER;
+  const [refusal] = findRefusals(agentTurn(event));
+  assert.ok(refusal);
+  assert.equal(refusal.what, "echo cow");
+  assert.equal(refusal.why, FOLDER);
 });

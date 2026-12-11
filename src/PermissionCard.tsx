@@ -15,7 +15,7 @@ import {
 function Diff({ change }: { change: FileChange }) {
   const lines = change.diff.replace(/\n$/, "").split("\n");
   return (
-    <div className="cow-perm-file" data-cow-permission-file={change.path}>
+    <div className="cow-perm-file" data-cow-permission-file={change.path} data-cow-permission-from={change.from ?? "timeline"}>
       <p className="cow-perm-row">
         <span>file</span>
         <code>{change.path}</code>
@@ -35,8 +35,15 @@ function Diff({ change }: { change: FileChange }) {
             </span>
           ))}
         </pre>
+      ) : change.from === "events" ? (
+        // bb 0.52 names the file of a write that waits on you, but not the change.
+        <p className="cow-ans-why" data-cow-permission-nodiff="unknown">
+          The change itself is not known yet: bb has named the file, not what would be written.
+        </p>
       ) : (
-        <p className="cow-ans-why">bb gives no diff for this change.</p>
+        <p className="cow-ans-why" data-cow-permission-nodiff="none">
+          bb gives no diff for this change.
+        </p>
       )}
     </div>
   );

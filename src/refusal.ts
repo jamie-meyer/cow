@@ -10,13 +10,17 @@
 // - the prompt it ran under was not sent by the user;
 // - its error is one of the texts bb refuses with, listed in REFUSED_WITH.
 // bb marks a refusal in no other way, so the texts are what tells it from a
-// command that simply failed.
+// command that simply failed. The texts are bb's wording, and bb rewords them:
+// 0.49 to 0.51 say "bb's workspace sandbox allows work inside the current
+// workspace only", 0.52 says "bb's folder sandbox allows work inside the
+// thread's folders only". So only the part both share is matched, with any
+// one word naming the sandbox.
 
 import { firstLine } from "./text.ts";
 
 /** What bb, or the provider on bb's behalf, says when it refuses without asking. */
 const REFUSED_WITH: readonly RegExp[] = [
-  /^bb's workspace sandbox allows work inside the current workspace only/,
+  /^bb's (?:[\w-]+ )?sandbox allows work inside /,
   /^Path is outside allowed working directories/,
 ];
 
@@ -65,7 +69,7 @@ function toLogEvent(raw: unknown): LogEvent | null {
   };
 }
 
-const wasRefused = (why: string): boolean => REFUSED_WITH.some((pattern) => pattern.test(why.trim()));
+export const wasRefused = (why: string): boolean => REFUSED_WITH.some((pattern) => pattern.test(why.trim()));
 
 /** The same action: the same command, or a change to the same file. */
 const sameAction = (a: Pick<Refusal, "kind" | "what">, b: Pick<Refusal, "kind" | "what">): boolean =>
