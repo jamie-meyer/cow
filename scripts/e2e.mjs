@@ -189,10 +189,11 @@
 //   --only-place        only taking a place: its own fixtures, a stand-in
 //                       Main chosen for --project (put back after), a project
 //                       under it with two threads under that, one parked, and
-//                       an open ask. A thread the person starts with the line
-//                       Continue from @thread:<the project> quotes the copy's
-//                       lead marker and rules/offered.md on its first turn;
-//                       one an agent starts quotes neither. The offer on the
+//                       an open ask. A thread started as bb's app starts one
+//                       (origin "app"), with the line Continue from
+//                       @thread:<the project>, quotes the copy's lead marker
+//                       and rules/offered.md on its first turn; one an agent
+//                       starts with bb thread spawn quotes neither. The offer on the
 //                       page, a then 1, and the mark, parents, parked one,
 //                       titles, ask, message and status after; u and y take
 //                       it back. Only a reference changes nothing; a thread
@@ -200,7 +201,10 @@
 //                       the same for a thread at the root continuing the
 //                       stand-in Main (signed by the check's key), undone.
 //                       Only ids this run spawned are answered or moved;
-//                       what is still taken at the end is taken back
+//                       at the end, also on a failure, what is still taken
+//                       is taken back, open offers are answered as only a
+//                       reference, the ask is withdrawn as the person and
+//                       any notice about these threads is acknowledged
 //   --only-open         only the command that opens cow's page from anywhere:
 //                       one fixture, a stand-in Main. The shortcut is pressed
 //                       from the fixture's chat in bb, from bb's settings and
@@ -3241,7 +3245,7 @@ const PLACE_QUOTE = `You are a test fixture for a bb plugin. Use no tools at all
 ${MARKS.split("\n")[1]}
 PLACE: <the whole line in your instructions that begins with "This thread was started to continue from", word for word, or NONE if there is no such line>`;
 
-/** Start a fixture as `sender` would (a thread's id, as an agent's \`bb thread spawn\`), or with null as the person. */
+/** Start a fixture as `sender` would (a thread's id, as an agent's `bb thread spawn`), or with null as the person. */
 async function spawnAs(sender, { prompt, parent }) {
   const env = { ...process.env };
   if (sender === null) delete env.BB_THREAD_ID;
@@ -3252,6 +3256,37 @@ async function spawnAs(sender, { prompt, parent }) {
     { env },
   );
   return JSON.parse(stdout).id;
+}
+
+/**
+ * Start a fixture as bb's app does when the person starts a thread there,
+ * Hand off to new thread included: a create request with origin "app". bb
+ * reports every new thread's first message as the user's with no sender, so
+ * that origin is what tells the person's start from `bb thread spawn`.
+ * The environment is the one bb made for `reuseFrom`, a fixture of this run.
+ */
+async function spawnFromApp({ prompt, parent, reuseFrom }) {
+  const [source] = await api(`/threads?threadIds=${reuseFrom}&limit=1`);
+  if (!source?.environmentId) throw new Error(`${reuseFrom} has no environment to start a thread in`);
+  const response = await fetch(`${BB}/api/v1/threads`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      origin: "app",
+      projectId: PROJECT,
+      providerId: "claude-code",
+      model: MODEL,
+      title: TITLE,
+      input: [{ type: "text", text: prompt, mentions: [] }],
+      environment: { type: "reuse", environmentId: source.environmentId },
+      startedOnBehalfOf: null,
+      originKind: null,
+      parentNotifications: "off",
+      ...(parent ? { parentThreadId: parent } : {}),
+    }),
+  });
+  if (!response.ok) throw new Error(`could not start a thread as the app does: HTTP ${response.status} ${await response.text()}`);
+  return (await response.json()).id;
 }
 
 /**
@@ -3271,8 +3306,9 @@ async function placeChecks() {
   await ownKey();
   const mainsBefore = await rpc("main_state", null);
   const ids = {};
+  /** `sender`: "app" starts it as the person does in bb's app; null runs `bb thread spawn` as the person; a thread id runs it as that thread, as an agent does. */
   const make = async (name, sender, options) => {
-    ids[name] = await spawnAs(sender, options);
+    ids[name] = sender === "app" ? await spawnFromApp({ ...options, reuseFrom: ids.plmain }) : await spawnAs(sender, options);
     inUse[name] = ids[name];
   };
   const facts = async (id) => (await api(`/threads?threadIds=${id}&limit=1`))[0];
@@ -3304,20 +3340,20 @@ async function placeChecks() {
     const projBefore = await facts(ids.plproj);
 
     // -- a thread the person starts to continue the project, one an agent starts, and one continuing an ordinary thread --
-    await make("plnew", null, { prompt: `Continue from @thread:${ids.plproj} with another provider.\n\n${PLACE_QUOTE}`, parent: ids.plmain });
+    await make("plnew", "app", { prompt: `Continue from @thread:${ids.plproj} with another provider.\n\n${PLACE_QUOTE}`, parent: ids.plmain });
     await make("plagent", ids.plmain, { prompt: `Continue from @thread:${ids.plproj}\n\n${PLACE_QUOTE}`, parent: ids.plmain });
     await make("plord", null, { prompt: `Continue from @thread:${ids.plone}\n\n${QUIET}`, parent: ids.plmain });
     const said = { plnew: await finalWords(ids.plnew), plagent: await finalWords(ids.plagent) };
     for (const name of ["plnew", "plagent"]) console.log(`  ${name} said: ${JSON.stringify(said[name])}`);
-    check("a thread the person started to continue a project quotes the copy's lead marker on its FIRST turn", lineOf(said.plnew, "LMARK").replace(/^[`"']+|[`"'.]+$/g, "") === marker, lineOf(said.plnew, "LMARK"));
+    check("a thread the person started in bb's app to continue a project quotes the copy's lead marker on its FIRST turn", lineOf(said.plnew, "LMARK").replace(/^[`"']+|[`"'.]+$/g, "") === marker, lineOf(said.plnew, "LMARK"));
     check("and the added text's line, naming the thread before", /^This thread was started to continue from “cow test”, which is a Main or a project here\.?$/.test(lineOf(said.plnew, "PLACE").replace(/^[`"']+|[`"']+$/g, "")), lineOf(said.plnew, "PLACE"));
-    check("a thread an agent started that way quotes neither", lineOf(said.plagent, "LMARK").replace(/^[`"']+|[`"'.]+$/g, "") !== marker && /^NONE$/i.test(lineOf(said.plagent, "PLACE")), `${lineOf(said.plagent, "LMARK")} / ${lineOf(said.plagent, "PLACE")}`);
+    check("a thread an agent started that way (bb thread spawn) quotes neither", lineOf(said.plagent, "LMARK").replace(/^[`"']+|[`"'.]+$/g, "") !== marker && /^NONE$/i.test(lineOf(said.plagent, "PLACE")), `${lineOf(said.plagent, "LMARK")} / ${lineOf(said.plagent, "PLACE")}`);
     let offers = (await state()).offers;
     const offerOf = (id) => offers.find((offer) => offer.threadId === id);
     check("cow recorded the offers, the person's and the agent's, and nothing moved", offerOf(ids.plnew)?.beforeId === ids.plproj && offerOf(ids.plnew)?.byPerson === true && offerOf(ids.plagent)?.byPerson === false && (await facts(ids.plone)).parentThreadId === ids.plproj, JSON.stringify(offers));
     check("a thread that continues an ordinary thread is offered nothing", !offerOf(ids.plord), JSON.stringify(offers));
     let { lines } = await statusOf(ids.plmain);
-    check("bb cow status --json shows the open offer on the new thread's line, in the queue", lines.get(ids.plnew)?.place?.offer?.threadId === ids.plproj && lines.get(ids.plnew)?.queue !== null, JSON.stringify(lines.get(ids.plnew) ?? "(not listed)"));
+    check("bb cow status --json shows the open offer on the new thread's line, in the queue", lines.get(ids.plnew)?.place?.offer?.threadId === ids.plproj && lines.get(ids.plnew)?.queue != null, JSON.stringify(lines.get(ids.plnew) ?? "(not listed)"));
 
     // -- the offer on the page: a opens the card, 1 takes the place --
     const page = await connect(PORT, "");
@@ -3348,7 +3384,7 @@ async function placeChecks() {
     ({ lines } = await statusOf(ids.plmain));
     check(
       "bb cow status --json says which took whose place, and the thread before still shows its ask in the queue",
-      lines.get(ids.plnew)?.place?.tookPlaceOf?.threadId === ids.plproj && lines.get(ids.plproj)?.place?.placeTakenBy?.threadId === ids.plnew && lines.get(ids.plproj)?.queue !== null,
+      lines.get(ids.plnew)?.place?.tookPlaceOf?.threadId === ids.plproj && lines.get(ids.plproj)?.place?.placeTakenBy?.threadId === ids.plnew && lines.get(ids.plproj)?.queue != null,
       JSON.stringify([lines.get(ids.plnew)?.place, lines.get(ids.plproj)?.place, lines.get(ids.plproj)?.queue]),
     );
 
@@ -3370,7 +3406,7 @@ async function placeChecks() {
     check("only a reference clears the offer and changes nothing", !offerOf(ids.plagent) && agentAfter.title === agentBefore.title && agentAfter.parentThreadId === agentBefore.parentThreadId && (await facts(ids.plproj)).title === projBefore.title);
 
     // -- a stand-in Main at the root --
-    await make("plnewmain", null, { prompt: `Continue from @thread:${ids.plmain}\n\n${QUIET}` });
+    await make("plnewmain", "app", { prompt: `Continue from @thread:${ids.plmain}\n\n${QUIET}` });
     await waitUntil(async () => (await state()).offers.some((offer) => offer.threadId === ids.plnewmain && offer.role === "main"), "the Main's offer", 60_000);
     ({ lines } = await statusOf(ids.plmain));
     check("a root thread offered Main's place is listed under Main, in the queue", lines.get(ids.plnewmain)?.queue != null && lines.get(ids.plnewmain)?.place?.offer?.role === "main", JSON.stringify(lines.get(ids.plnewmain) ?? "(not listed)"));
@@ -3391,7 +3427,8 @@ async function placeChecks() {
     for (const offer of (await state().catch(() => ({ offers: [] }))).offers) {
       if (ours(offer.threadId)) await decide(offer.threadId, offer.beforeId, "reference").catch(() => undefined);
     }
-    if (askId && ids.plproj) await cowAs(ids.plproj, "ask", "withdraw", askId).catch(() => undefined);
+    // The ask is withdrawn as the person, and any notice an agent's action left about these threads is acknowledged: nothing of this part stays in the queue.
+    await clearTraces(ids).catch((cause) => console.error("could not clear the asks and notices of the place fixtures", cause));
     for (const name of ["placeOffers", "leadRules", "leadRulesExtra"]) {
       if (before[name] === undefined) await plain("plugin", "config", PLUGIN, "unset", name).catch(() => undefined);
       else await plain("plugin", "config", PLUGIN, "set", name, String(before[name])).catch(() => undefined);

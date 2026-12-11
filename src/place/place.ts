@@ -260,15 +260,26 @@ export const NO_PLACES: PlaceState = { enabled: true, offers: [], records: [] };
 /** What a line carries about places: an open offer, a place it took (or began to), or its own place taken by another. */
 export type PlaceMark = { kind: "offer"; offer: PlaceOffer } | { kind: "took"; record: PlaceRecord } | { kind: "taken"; record: PlaceRecord };
 
-/** Thread id to its mark. A record taken back marks nothing; an open offer is shown only while the setting is on. */
-export function placeMarks(state: PlaceState): Map<string, PlaceMark> {
+/** The ids of the threads that are not archived (a deleted one is not listed at all). */
+export const openIds = (threads: readonly { id: string; archivedAt: number | null }[]): Set<string> => new Set(threads.filter((thread) => thread.archivedAt === null).map((thread) => thread.id));
+
+/** Whether an offer is still one to show: both its threads open, when that is known. */
+const live = (offer: PlaceOffer, open?: ReadonlySet<string>): boolean => offer.answer === null && (open === undefined || (open.has(offer.threadId) && open.has(offer.beforeId)));
+
+/**
+ * Thread id to its mark. A record taken back marks nothing; an open offer is
+ * shown only while the setting is on, and, given `open` (the ids of the
+ * threads that are neither archived nor deleted), only while both its
+ * threads are among them.
+ */
+export function placeMarks(state: PlaceState, open?: ReadonlySet<string>): Map<string, PlaceMark> {
   const marks = new Map<string, PlaceMark>();
   for (const record of state.records) {
     if (record.state === "undone") continue;
     marks.set(record.threadId, { kind: "took", record });
     if (!marks.has(record.beforeId)) marks.set(record.beforeId, { kind: "taken", record });
   }
-  if (state.enabled) for (const offer of state.offers) if (offer.answer === null && !marks.has(offer.threadId)) marks.set(offer.threadId, { kind: "offer", offer });
+  if (state.enabled) for (const offer of state.offers) if (live(offer, open) && !marks.has(offer.threadId)) marks.set(offer.threadId, { kind: "offer", offer });
   return marks;
 }
 
@@ -279,12 +290,12 @@ export function placeMarks(state: PlaceState): Map<string, PlaceMark> {
  * this bb project, while it waits; and the thread before of each Main this
  * one replaced, with whatever still waits on it.
  */
-export function besideMain(state: PlaceState, mainId: string, projectId: string): string[] {
+export function besideMain(state: PlaceState, mainId: string, projectId: string, open?: ReadonlySet<string>): string[] {
   const ids: string[] = [];
   for (const record of state.records) {
     if (record.role === "main" && record.threadId === mainId && record.state !== "undone" && record.done.includes("role")) ids.push(record.beforeId);
   }
-  if (state.enabled) for (const offer of state.offers) if (offer.answer === null && offer.projectId === projectId && offer.threadId !== mainId) ids.push(offer.threadId);
+  if (state.enabled) for (const offer of state.offers) if (live(offer, open) && offer.projectId === projectId && offer.threadId !== mainId) ids.push(offer.threadId);
   return [...new Set(ids)];
 }
 

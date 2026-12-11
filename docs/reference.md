@@ -2905,11 +2905,18 @@ Nothing moves. The hook looks the named thread up with one
 records the offer in memory before it answers, so the first turn's
 instructions see it.
 
-**Who started it.** bb's hook says who sent the first message:
-`initiator` is `user` for a message the person sent, which is how the app's
-Hand off to new thread starts the new thread, with no sender thread; it is
-`agent`, with the spawning thread as `senderThreadId`, for `bb thread spawn`
-run by an agent. Only a `user` first message gets rules from its first turn:
+**Who started it.** bb (0.52) reports the first message of every new
+thread as `initiator: "user"` with no `senderThreadId`, whoever started it:
+`bb thread spawn` run by an agent too (it names the agent's thread in the
+request, and bb keeps that only for its own counts). What differs is the
+hook's `origin`: `app` for a thread started in bb's app, which is how Hand
+off to new thread starts one (the app fills the composer with `Continue
+from @thread:<id>`, and the person sends it), and `cli` for `bb thread
+spawn`. So cow counts a first message as the person's only when it is
+`user`, has no sender thread, and its origin is `app`. A thread the person
+starts with `bb thread spawn` in a terminal is not counted either: its offer
+is shown, and it gets no rules from this until the person answers. Only the
+person's first message gets rules from its first turn:
 [rules/lead.md](../rules/lead.md) and, after them, the added text of
 [rules/offered.md](../rules/offered.md) with the old thread's title put in.
 An agent's gets nothing from this until the person says yes; then, as for
@@ -2918,7 +2925,11 @@ any project or Main, the rules for asking come with its next session. A
 thread is a project for another reason.
 
 **On the page.** An open offer puts the new thread's line in the queue,
-saying “continues “<title>” (Main, or a project): let it take its place?
+whatever its state (running, idle, done, parked or kept), and keeps it in
+the tree instead of To settle until it is answered. An offer whose new
+thread or thread before is archived or deleted is not shown, on the page or
+in status, and nothing takes its place; unarchived, it shows again. It
+says “continues “<title>” (Main, or a project): let it take its place?
 press a”. A thread with no parent that is offered the place of a thread of
 Main's bb project is listed directly under Main while the offer is open, so
 it is in the queue and not under Outside Main. `a` opens the card; `1`

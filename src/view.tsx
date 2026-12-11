@@ -133,7 +133,7 @@ import { pickAction, pickChoice } from "./plugins.ts";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { VERB_KEYS, type Verb as VerbName, decidesCapability, verbBlocked, verbLabel } from "./verbs.ts";
 import { usePlaces } from "./place/PlaceCard.tsx";
-import { type PlaceRecord, besideMain, placeMarks, withPlace } from "./place/place.ts";
+import { type PlaceRecord, besideMain, openIds, placeMarks, withPlace } from "./place/place.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -3224,11 +3224,13 @@ export function CowPage({ subPath }: PluginNavPanelProps) {
   const runIds = useMemo(() => runThreadIds(automations), [automations]);
   // Offers to take a place and places taken: a line's mark, and the threads with no parent listed under Main.
   const placeState = usePlaces();
-  const placeMarksNow = useMemo(() => placeMarks(placeState), [placeState]);
+  // An offer whose threads are archived or deleted is not shown.
+  const openNow = useMemo(() => openIds(snapshot.threads), [snapshot.threads]);
+  const placeMarksNow = useMemo(() => placeMarks(placeState, openNow), [placeState, openNow]);
   const beside = useMemo(() => {
     const projectId = snapshot.threads.find((thread) => thread.id === mainId)?.projectId;
-    return mainId === null || projectId === undefined ? [] : besideMain(placeState, mainId, projectId);
-  }, [placeState, snapshot.threads, mainId]);
+    return mainId === null || projectId === undefined ? [] : besideMain(placeState, mainId, projectId, openNow);
+  }, [placeState, snapshot.threads, mainId, openNow]);
 
   const underMain = useMemo(
     () =>

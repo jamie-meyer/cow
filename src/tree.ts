@@ -285,7 +285,9 @@ export function buildOverview(
     const archived = thread.archivedAt !== null;
     const parked = setAside(derived.state);
     const planned = !archived && !parked && (plans.note(thread.id) !== null || plans.todos(thread.id).length > 0);
-    node.open = !parked && (derived.state !== "done" || planned);
+    // An offer to take a place, or a move that stopped part-way, waits on the person until it is answered: the line keeps its place in the tree.
+    const placing = !archived && (derived.place?.kind === "offer" || (derived.place?.kind === "took" && derived.place.record.state === "partial"));
+    node.open = !parked && (derived.state !== "done" || planned || placing);
     if (!node.open && !archived && !parked && plans.stays?.(thread.id)) {
       node.open = true;
       node.stays = true;

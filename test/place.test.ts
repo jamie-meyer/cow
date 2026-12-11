@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { type LeadFacts, createLeadRules, createLeadStore } from "../src/lead-rules.ts";
 import type { Kv } from "../src/kv.ts";
-import { PLACE_STEPS, type PlaceRecord, besideMain, continuesFrom, noticed, placeMarks, placeRefusal, withPlace } from "../src/place/place.ts";
+import { PLACE_STEPS, type PlaceRecord, besideMain, continuesFrom, noticed, openIds, placeMarks, placeRefusal, withPlace } from "../src/place/place.ts";
 import { type PlaceDeps, createPlaces } from "../src/place/service.ts";
 import type { ProjectMark } from "../src/shared.ts";
 import type { ThreadFacts } from "../src/state.ts";
@@ -95,8 +95,15 @@ function world(threads: ThreadFacts[], options: { main?: string; marks?: string[
     warn: () => undefined,
   };
   const places = createPlaces(deps);
-  const first = (threadId: string, text: string, initiator = "user") =>
-    places.dispatch({ threadId, projectId: byId.get(threadId)?.projectId ?? "proj_a", status: "pending", attempt: "start-turn", initiator, text });
+  /**
+   * A thread's first message, as bb's hook reports it. bb gives every new
+   * thread's first message `initiator: "user"` and no sender; "app" is a
+   * thread the person starts in bb's app (Hand off to new thread), "agent"
+   * one an agent starts with `bb thread spawn` (origin "cli"), "cli" one
+   * the person starts with it in a terminal.
+   */
+  const first = (threadId: string, text: string, how: "app" | "agent" | "cli" = "app") =>
+    places.dispatch({ threadId, projectId: byId.get(threadId)?.projectId ?? "proj_a", status: "pending", attempt: "start-turn", initiator: "user", senderThreadId: null, origin: how === "app" ? "app" : "cli", text });
   return { byId, mains, marks, calls, sent, logged, kv, places, first, setEnabled: (on: boolean) => void (enabled = on) };
 }
 
@@ -136,9 +143,9 @@ test("the dispatch hook records an offer only for a first message, and says whet
   await w.first("agentnew", HANDOFF("old"), "agent");
   assert.equal(w.places.offer("agentnew")?.byPerson, false);
   assert.equal(w.places.offeredTitle("agentnew"), null, "an agent's spawn gets no rules from this");
-  await w.places.dispatch({ threadId: "later", projectId: "proj_a", status: "idle", attempt: "start-turn", initiator: "user", text: HANDOFF("old") });
+  await w.places.dispatch({ threadId: "later", projectId: "proj_a", status: "idle", attempt: "start-turn", initiator: "user", senderThreadId: null, origin: null, text: HANDOFF("old") });
   assert.equal(w.places.offer("later"), null, "a later message");
-  await w.places.dispatch({ threadId: "plain", projectId: "proj_a", status: "pending", attempt: "start-turn", initiator: "system", text: HANDOFF("old") });
+  await w.places.dispatch({ threadId: "plain", projectId: "proj_a", status: "pending", attempt: "start-turn", initiator: "system", senderThreadId: null, origin: null, text: HANDOFF("old") });
   assert.equal(w.places.offer("plain"), null, "a notice of bb's");
   await w.first("ordinary", HANDOFF("kid"));
   assert.equal(w.places.offer("ordinary"), null, "kid is an ordinary thread");
@@ -386,4 +393,70 @@ test("a record survives a restart", async () => {
   await again.load();
   const records: PlaceRecord[] = again.state().records;
   assert.equal(records[0]?.state, "done");
+});
+
+// ---- who started it ----------------------------------------------------------
+
+test("only a first message from bb's app counts as the person's: bb reports every spawn as the user's, with no sender", async () => {
+  const w = world([thread("old", { title: "Billing" }), thread("kid", { parentThreadId: "old" }), thread("app"), thread("agent"), thread("cli"), thread("sent")]);
+  await w.first("app", HANDOFF("old"), "app");
+  await w.first("agent", HANDOFF("old"), "agent");
+  await w.first("cli", HANDOFF("old"), "cli");
+  await w.places.dispatch({ threadId: "sent", projectId: "proj_a", status: "pending", attempt: "start-turn", initiator: "user", senderThreadId: "old", origin: "app", text: HANDOFF("old") });
+  assert.equal(w.places.offer("app")?.byPerson, true);
+  for (const id of ["agent", "cli", "sent"]) {
+    assert.equal(w.places.offer(id)?.byPerson, false, id);
+    assert.equal(w.places.offeredTitle(id), null, `${id}: no rules from its first turn`);
+  }
+});
+
+// ---- the queue, whatever the line's state ----------------------------------------
+
+test("an open offer is in the queue whatever the line's state, until it is answered", async () => {
+  const w = world([thread("main", { title: "Main" }), thread("old", { title: "Billing", parentThreadId: "main" }), thread("kid", { parentThreadId: "old" }), thread("new", { parentThreadId: "main" })], { main: "main", marks: ["old"] });
+  await w.first("new", HANDOFF("old"));
+  const park = { at: 10, reason: "later", pickUp: { kind: "none" }, checkedAt: 10 } as unknown as Parameters<typeof derive>[3];
+  const states: Record<string, { status: string; park?: Parameters<typeof derive>[3]; keep?: Parameters<typeof derive>[9]; reply?: boolean }> = {
+    running: { status: "active" },
+    idle: { status: "idle" },
+    done: { status: "idle", reply: true },
+    parked: { status: "idle", park },
+    kept: { status: "idle", keep: { words: null, at: 10 } },
+  };
+  for (const [name, how] of Object.entries(states)) {
+    const threads = [...w.byId.values()].map((each) => (each.id === "new" ? { ...each, status: how.status } : each));
+    const activity = how.reply ? { lastEventAt: 5, turn: { phase: "completed" as const, at: 5, failed: false }, latestStep: "", output: "finished", ask: null, refusals: [] } : undefined;
+    const build = (state = w.places.state()) => {
+      const marks = placeMarks(state, openIds(threads));
+      return buildOverview(
+        threads,
+        "main",
+        (each) => withPlace(derive(each, each.id === "new" ? activity : undefined, 2000, each.id === "new" ? how.park : null, null, null, null, null, null, each.id === "new" ? how.keep : null), marks.get(each.id), each.archivedAt !== null),
+        2000,
+        { note: () => null, todos: () => [], marked: (id) => w.marks.has(id), beside: besideMain(state, "main", "proj_a", openIds(threads)) },
+      );
+    };
+    const overview = build();
+    const line = overview.queue.find((each) => each.thread.id === "new");
+    assert.ok(line, `${name}: in the queue`);
+    assert.equal(line!.derived.place?.kind, "offer", name);
+    assert.ok(!overview.settle.some((each) => each.thread.id === "new"), `${name}: not to settle`);
+    const answered = build({ ...w.places.state(), offers: [] });
+    assert.ok(!answered.queue.some((each) => each.thread.id === "new") || name === "parked", `${name}: answered, the offer no longer holds it in the queue`);
+  }
+});
+
+test("an offer whose new thread or thread before is archived or deleted leaves the queue and status by itself", async () => {
+  const w = world([thread("main", { title: "Main" }), thread("old", { title: "Billing", parentThreadId: "main" }), thread("kid", { parentThreadId: "old" }), thread("new", { parentThreadId: "main" }), thread("root")], { main: "main", marks: ["old"] });
+  await w.first("new", HANDOFF("old"));
+  await w.first("root", HANDOFF("main"));
+  const all = [...w.byId.values()];
+  assert.equal(placeMarks(w.places.state(), openIds(all)).get("new")?.kind, "offer");
+  const archivedBefore = all.map((each) => (each.id === "old" ? { ...each, archivedAt: 50 } : each));
+  assert.equal(placeMarks(w.places.state(), openIds(archivedBefore)).has("new"), false, "the thread before archived");
+  const deletedBefore = all.filter((each) => each.id !== "old");
+  assert.equal(placeMarks(w.places.state(), openIds(deletedBefore)).has("new"), false, "the thread before deleted");
+  const archivedNew = all.map((each) => (each.id === "root" ? { ...each, archivedAt: 50 } : each));
+  assert.ok(!besideMain(w.places.state(), "main", "proj_a", openIds(archivedNew)).includes("root"), "a root thread offered Main's place, archived: no longer listed under Main");
+  assert.equal(placeMarks(w.places.state(), openIds(archivedNew)).has("root"), false);
 });

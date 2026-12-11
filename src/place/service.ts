@@ -33,8 +33,23 @@ export interface PlaceDispatchFacts {
   status: string;
   attempt: "start-turn" | "join-turn";
   initiator: string;
+  /** The thread that sent the message, as bb's hook gives it; null when none did. */
+  senderThreadId: string | null;
+  /** How the dispatch was requested, as bb's hook gives it: "app" for a thread the person starts in bb's app, "cli" for `bb thread spawn`. */
+  origin: string | null;
   text: string;
 }
+
+/**
+ * Whether a first message is the person's own, for the first turn's rules.
+ * bb reports the first message of every new thread as `initiator: "user"`
+ * with no sender thread, whoever started it: only `origin` tells bb's app
+ * (where Hand off to new thread is) from `bb thread spawn`, which agents
+ * run. So a thread started from the command line or an SDK is not counted,
+ * even by the person; its offer is still shown.
+ */
+export const firstMessageIsThePersons = (facts: Pick<PlaceDispatchFacts, "initiator" | "senderThreadId" | "origin">): boolean =>
+  facts.initiator === "user" && facts.senderThreadId === null && facts.origin === "app";
 
 export type PlaceAnswer = "take" | "reference" | "finish" | "undo";
 
@@ -339,7 +354,7 @@ export function createPlaces(deps: PlaceDeps) {
           projectId: facts.projectId,
           role: found.role,
           // Only the person's own message counts for the first turn's rules: an agent's spawn is no handoff of theirs.
-          byPerson: facts.initiator === "user",
+          byPerson: firstMessageIsThePersons(facts),
           at: deps.now(),
           answer: null,
         };

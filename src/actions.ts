@@ -47,7 +47,7 @@ import { type StatusReport, statusReport } from "./status.ts";
 import { type Line, archivedOutsideIds, buildOverview, descendantIds, lineOf, projectIds, workerShaped } from "./tree.ts";
 import { NOT_UNDER_MAIN, insteadFromCli, verbBlocked } from "./verbs.ts";
 import { archivePlace } from "./outside.ts";
-import { NO_PLACES, type PlaceState, besideMain, placeMarks, withPlace } from "./place/place.ts";
+import { NO_PLACES, type PlaceState, besideMain, openIds, placeMarks, withPlace } from "./place/place.ts";
 import { type TraceAction, type TraceInput, parkWaitedOn } from "./traces.ts";
 
 /** bb reads plugin metadata for at most this many threads per request. */
@@ -406,8 +406,9 @@ export function createActions(
   };
 
   /** Everything the rules need to know about what is under `rootId`, read now. */
-  const look = async (rootId: string, extra: readonly string[] = []) => {
+  const look = async (rootId: string, more: readonly string[] | ((threads: readonly ThreadFacts[]) => readonly string[]) = []) => {
     const { threads, truncated } = await listThreads(reader);
+    const extra = typeof more === "function" ? more(threads) : more;
     const now = Date.now();
     const root = threads.find((thread) => thread.id === rootId);
     if (!root) throw new CowError("thread_not_found", `there is no thread ${rootId}`, "Run `bb thread list` to see thread ids.");
@@ -423,7 +424,8 @@ export function createActions(
     const briefs = raised ? await raised.marks([...wanted]) : new Map<string, BriefMark>();
     const delivered = (await raised?.delivered?.()) ?? new Map<string, readonly number[]>();
     const outside = (await raised?.outside?.()) ?? new Map<string, readonly OutsideFlag[]>();
-    const places = placeMarks((await raised?.places?.().catch(() => NO_PLACES)) ?? NO_PLACES);
+    // An offer whose threads are archived or deleted is not shown.
+    const places = placeMarks((await raised?.places?.().catch(() => NO_PLACES)) ?? NO_PLACES, openIds(threads));
     const deriveThread = (isRoot: (id: string) => boolean) => (thread: ThreadFacts) =>
       withPlace(derive(
         thread,
@@ -690,8 +692,11 @@ export function createActions(
       const placed = (await raised?.places?.().catch(() => NO_PLACES)) ?? NO_PLACES;
       const mainProject = (await readMains().catch(() => ({ mains: {} as Record<string, string> }))).mains;
       const projectOf = Object.entries(mainProject).find(([, main]) => main === id)?.[0] ?? null;
-      const beside = projectOf === null ? besideMain(placed, id, "") : besideMain(placed, id, projectOf);
-      const seen = await look(id, [...runThreadIds(automations), ...beside]);
+      let beside: string[] = [];
+      const seen = await look(id, (threads) => {
+        beside = besideMain(placed, id, projectOf ?? "", openIds(threads));
+        return [...runThreadIds(automations), ...beside];
+      });
       if (seen.root.archivedAt !== null) {
         const title = seen.root.title.trim() || id;
         throw new CowError(

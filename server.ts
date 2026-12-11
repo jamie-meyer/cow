@@ -270,7 +270,13 @@ export default async function plugin(bb: BbPluginApi) {
         text: context.input.text,
       };
       // Both are waited for: what they record in memory is in force for the first turn's instructions.
-      await Promise.all([rules.dispatch(facts), places?.dispatch({ ...facts, projectId: context.thread.projectId }).catch(() => undefined)]);
+      const place = {
+        ...facts,
+        projectId: context.thread.projectId,
+        senderThreadId: context.senderThreadId ?? null,
+        origin: typeof context.origin === "string" ? context.origin : null,
+      };
+      await Promise.all([rules.dispatch(facts), places?.dispatch(place).catch(() => undefined)]);
       return { action: "proceed" as const };
     } catch {
       return { action: "proceed" };

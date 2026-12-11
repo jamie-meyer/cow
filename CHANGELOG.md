@@ -30,7 +30,13 @@ you say so on cow's page.
 - **The first turn.** A new thread you started that way gets the rules for
   asking you from its first turn, with a few lines
   ([rules/offered.md](rules/offered.md)) saying it is not that thread
-  until you answer. One an agent started gets nothing until you say yes.
+  until you answer. One started with `bb thread spawn`, as an agent starts
+  one, gets nothing until you say yes: bb reports every new thread's first
+  message as the person's, and only its origin (bb's app, or the command
+  line) tells them apart.
+- **In the queue until answered.** An open offer keeps the new thread's
+  line in the queue whatever its state, and out of To settle. An offer
+  whose threads are archived or deleted is no longer shown.
 - **Status.** `bb cow status` shows an open offer and which thread took
   whose place (`place` in `--json`).
 - **Nothing else changes.** A thread that continues an ordinary thread, a

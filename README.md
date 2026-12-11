@@ -448,14 +448,17 @@ rules for asking you from its first turn, and a few lines
 ([rules/offered.md](rules/offered.md)) telling it that it is not that
 thread until you say so on the page: it moves nothing, marks nothing,
 chooses no Main, answers none of the old thread's asks and copies no
-capability. A thread an agent started with that first line gets nothing
-from this until you say yes. Saying it is only a reference ends those lines
+capability. A thread started with `bb thread spawn` (as an agent does)
+gets nothing from this until you say yes: bb reports every new thread's
+first message as yours, and only where it was started from (bb's app, or
+the command line) tells the two apart. Its offer is shown all the same. Saying it is only a reference ends those lines
 from its next session.
 
 cow offers nothing for a thread that continues an ordinary thread, a
 worker or a `PROJECT BRIEF` thread, for a fork (`bb thread fork`), for a
 thread that only mentions another, or for the same words lower down or in
-a later message. The setting `placeOffers` turns all of this off; a place
+a later message. The setting `placeOffers` turns all of this off. An offer whose threads are archived
+or deleted is no longer shown; a place
 already taken can still be undone. `bb cow status` shows an open offer, and
 afterwards which thread took whose place (`place` in `--json`).
 
