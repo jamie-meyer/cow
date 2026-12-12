@@ -2201,10 +2201,10 @@ function OverviewScreen({
       return opened;
     },
   });
-  const openTrial = (content: string) => {
+  const openTrial = (content: string, title = "Trial merge · snapshot") => {
     const field = document.activeElement;
     if (field instanceof HTMLInputElement && field.closest("[data-cow-ask-card]")) trialFocus.current = field;
-    reader.open({ kind: "text", threadId: null, title: "Trial merge · snapshot", content });
+    reader.open({ kind: "text", threadId: null, title, content });
   };
   const readerRef = useRef(reader);
   readerRef.current = reader;

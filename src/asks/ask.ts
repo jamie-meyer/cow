@@ -2,11 +2,28 @@
 // it is answered or withdrawn. Everything here is pure; the page can use it.
 
 import { z } from "zod";
+import { fullOid } from "../merge/evidence.ts";
 
 export const ASK_LIMITS = { question: 600, context: 2000, options: 9, label: 120, detail: 300, proofs: 8, answer: 4000 } as const;
 
 export const RISKS = ["low", "medium", "high"] as const;
 export type Risk = (typeof RISKS)[number];
+
+// These lines also appear in a plain-text reader next to cow's own observations.
+const reportLine = (max: number) => z.string().max(max).regex(/^[^\p{Cc}\p{Bidi_Control}\u2028\u2029]+$/u).trim().min(1);
+const reportSchema = z.strictObject({
+  recommend: z.int().positive().max(ASK_LIMITS.options).optional(),
+  why: reportLine(200).optional(),
+  reconsider: reportLine(200).optional(),
+  changed: reportLine(200).optional(),
+  setup: reportLine(120).optional(),
+  tests: z.array(z.strictObject({
+    test: reportLine(80),
+    result: z.enum(["failed", "passed"]),
+    revision: z.string().refine(fullOid, "expected a full Git commit ID").optional(),
+  })).min(1).max(6).optional(),
+}).refine((report) => Object.keys(report).length > 0, "empty report");
+export const MAX_REPORT = 4096;
 
 const optionSchema = z.object({
   label: z.string().min(1).max(ASK_LIMITS.label),
@@ -58,6 +75,8 @@ export const askSchema = z.object({
   /** Files in the asking thread's storage, as paths relative to it. */
   proofs: z.array(z.string()).max(ASK_LIMITS.proofs),
   context: z.string().max(ASK_LIMITS.context).nullable(),
+  /** A bad optional report in storage must not hide the question. */
+  report: reportSchema.optional().catch(undefined),
   createdAt: z.number(),
   /** `closed`: answered in chat, not on the page. See `closed`. */
   status: z.enum(["open", "answered", "withdrawn", "closed"]),
@@ -78,6 +97,14 @@ export const askSchema = z.object({
     .default(null),
 });
 export type Ask = z.infer<typeof askSchema>;
+
+export function reportIssue({ report, options, askedBy, capability }: Pick<Ask, "report" | "options" | "askedBy" | "capability">): string | null {
+  if (!report) return null;
+  if (capability) return "only ordinary asks take a report";
+  if (report.recommend !== undefined && report.recommend > options.length) return "recommend must name an existing option by number";
+  if (report.setup && !askedBy) return "only a submitting thread can report its setup";
+  return null;
+}
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; hint?: string };
 const fail = (error: string, hint?: string): Result<never> => ({ ok: false, error, ...(hint ? { hint } : {}) });
@@ -125,6 +152,7 @@ export interface AskDraft {
   risk: Risk | null;
   proofs: readonly string[];
   context: string | null;
+  report?: string;
   /** The capability the thread asks for, when this is that kind of ask. */
   capability?: Ask["capability"];
 }
@@ -159,6 +187,24 @@ export function draftAsk(draft: AskDraft, id: string, now: number, storageRoot: 
   }
   const context = draft.context?.trim() ?? "";
   if (context.length > ASK_LIMITS.context) return fail(`--context is over ${ASK_LIMITS.context} characters`);
+  let report: Ask["report"];
+  if (draft.report !== undefined) {
+    if (typeof draft.report !== "string" || draft.report.length > MAX_REPORT) return fail(`--report needs inline JSON up to ${MAX_REPORT} characters`);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(draft.report);
+    } catch {
+      return fail("--report needs one inline JSON object");
+    }
+    const parsed = reportSchema.safeParse(raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]!;
+      return fail(`--report ${issue.path.join(".") || "object"}: ${issue.message}`);
+    }
+    report = parsed.data;
+    const issue = reportIssue({ report, options, askedBy: draft.askedBy, capability: draft.capability ?? null });
+    if (issue) return fail(`--report: ${issue}`);
+  }
   return {
     ok: true,
     value: {
@@ -172,6 +218,7 @@ export function draftAsk(draft: AskDraft, id: string, now: number, storageRoot: 
       risk: draft.risk,
       proofs,
       context: context === "" ? null : context,
+      ...(report ? { report } : {}),
       createdAt: now,
       status: "open",
       answer: null,
