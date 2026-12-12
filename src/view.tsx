@@ -3156,10 +3156,8 @@ function OverviewScreen({
                       data-cow-hint=""
                       onClick={() => setCursor(line.thread.id)}
                     >
-                      <span className="cow-qn">
-                        {line.queueNumber}
-                        {decideKeys.has(`line:${line.thread.id}`) ? <span className="cow-sr"> waits on a decision</span> : null}
-                      </span>
+                      <span className="cow-qn">{line.queueNumber}</span>
+                      {decideKeys.has(`line:${line.thread.id}`) ? <span className="cow-sr"> waits on a decision</span> : null}
                       <span className="cow-gl">
                         <Glyph state={line.derived.state} />
                       </span>
