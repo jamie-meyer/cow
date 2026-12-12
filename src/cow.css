@@ -2237,16 +2237,20 @@
 }
 
 /* the usage line: one quiet line, always above the status line */
-.cow-usage {
-  display: block;
-  flex: none;
-  white-space: pre;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.cow-usage-row {
+  display: flex;
+  gap: 14px;
+  white-space: nowrap;
   padding: 3px 0 2px;
   font: 11px/16px var(--cow-sans);
   color: var(--cow-muted);
   border-top: 1px solid var(--cow-rule);
+}
+.cow-usage {
+  flex: 1;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cow-usage-hot {
   color: var(--cow-needs);
