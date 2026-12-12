@@ -14,10 +14,14 @@
 //   view is, at rest.
 // - Half pages, pages and the ends take JUMP_MS, however far they go.
 // - Following the cursor eases to the nearest place that shows its line over
-//   FOLLOW_MS, keeping the speed it has, so a held key that moves the cursor
-//   line by line moves the view steadily. While the key repeats, the line is
-//   kept a few lines from the edge, more than the follower ever lags by, and
-//   on every frame the line is held in view whatever the ease says.
+//   FOLLOW_MS. While the key repeats, the line is kept a few lines from the
+//   edge, and the view chases that place instead: at a speed in proportion
+//   to how far behind it is (CHASE_MS to close most of it), never faster
+//   than CHASE_SPEED, or than a little more than the cursor itself goes
+//   (CHASE_PACE times its speed over the last repeats) when that is faster. It starts moving at once, at the speed the distance
+//   calls for, rather than easing in from rest, which let a short list fall
+//   behind the cursor and snap. On every frame the line is held in view
+//   whatever the motion says; the chase keeps that from being needed.
 // - Everything is a function of time, evaluated when a frame is drawn: the
 //   motion is the same at any frame rate.
 // - With the person's "reduce motion" setting, every motion is a jump.
@@ -52,6 +56,14 @@ export const STOP_MS = 120;
 export const JUMP_MS = 180;
 /** The view following the cursor. */
 export const FOLLOW_MS = 100;
+/** A held key's follow closes most of the distance to where it is going in this long. */
+export const CHASE_MS = 45;
+/** ... and never moves faster than this, in pixels a millisecond, about a 17-pixel line in two frames, */
+export const CHASE_SPEED = 0.5;
+/** ... unless the cursor goes faster: then this many times the cursor's speed, so it keeps up. */
+export const CHASE_PACE = 1.2;
+/** Nearer than this to where it is going, a chase is there. */
+const CHASE_THERE_PX = 0.25;
 /** A held key whose repeats stop arriving, its release missed, is let go after this long. */
 export const HOLD_LAPSE_MS = 400;
 /** While the cursor's key repeats, the cursor line is kept this many lines from the edge. */
@@ -70,12 +82,15 @@ type Segment =
   /** A cubic ease from p0 at speed v0 to p1, at rest, over d. `end`: p1 is the bottom, wherever it moves to. */
   | { kind: "curve"; t0: number; d: number; p0: number; v0: number; p1: number; end: boolean }
   /** The held key: from p0 at v0, speeding to v over RAMP_MS, and on. */
-  | { kind: "cruise"; t0: number; p0: number; v0: number; v: number };
+  | { kind: "cruise"; t0: number; p0: number; v0: number; v: number }
+  /** The view after a held key's cursor: from p0 towards p1, at |p1 - p| / CHASE_MS, at most `cap`. */
+  | { kind: "chase"; t0: number; p0: number; p1: number; cap: number };
 
 /** Where a segment has got to at time t, and how fast it moves, in pixels a millisecond. */
 function at(segment: Segment, t: number, max: number, rest: number): { p: number; v: number; done: boolean } {
   if (segment.kind === "still") return { p: rest, v: 0, done: true };
   const tau = Math.max(0, t - segment.t0);
+  if (segment.kind === "chase") return chaseAt(segment.p0, segment.p1, tau, segment.cap);
   if (segment.kind === "cruise") {
     const { p0, v0, v } = segment;
     if (tau < RAMP_MS) return { p: p0 + v0 * tau + ((v - v0) * tau * tau) / (2 * RAMP_MS), v: v0 + ((v - v0) * tau) / RAMP_MS, done: false };
@@ -92,6 +107,29 @@ function at(segment: Segment, t: number, max: number, rest: number): { p: number
   const p = h00 * p0 + h10 * d * v0 + h01 * p1;
   const v = ((6 * s ** 2 - 6 * s) * p0 + (3 * s ** 2 - 4 * s + 1) * d * v0 + (-6 * s ** 2 + 6 * s) * p1) / d;
   return { p, v, done: false };
+}
+
+/**
+ * A chase from p0 to p1, tau milliseconds in: at the most speed while far,
+ * then closing in at a speed in proportion to the distance left. A function
+ * of time, so the same at any frame rate.
+ */
+export function chaseAt(p0: number, p1: number, tau: number, cap = CHASE_SPEED): { p: number; v: number; done: boolean } {
+  const dir = Math.sign(p1 - p0);
+  const far = Math.abs(p1 - p0);
+  const knee = cap * CHASE_MS;
+  let left: number;
+  let v: number;
+  const flat = far > knee ? (far - knee) / cap : 0;
+  if (tau < flat) {
+    left = far - cap * tau;
+    v = cap;
+  } else {
+    left = Math.min(far, knee) * Math.exp(-(tau - flat) / CHASE_MS);
+    v = left / CHASE_MS;
+  }
+  if (left <= CHASE_THERE_PX) return { p: p1, v: 0, done: true };
+  return { p: p1 - dir * left, v: dir * v, done: false };
 }
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
@@ -145,6 +183,8 @@ export class Scroller {
   private put: number | null = null;
   /** The held key, its direction, and when it last repeated. */
   private held: { code: string; dir: 1 | -1; last: number } | null = null;
+  /** While a held key moves the cursor: where its line last was, when, the smallest line it has been on, and its speed over the last repeats. */
+  private pace: { t: number; top: number; row: number; speed: number | null } | null = null;
   /** While following the cursor: the place each frame must stay within, so the cursor line shows. */
   private keep: { low: number; high: number } | null = null;
 
@@ -167,6 +207,7 @@ export class Scroller {
     const segment = this.segment;
     if (segment.kind === "still") return this.surface.read();
     if (segment.kind === "curve") return clamp(segment.end ? max : segment.p1, 0, max);
+    if (segment.kind === "chase") return clamp(segment.p1, 0, max);
     const now = this.now(this.frames.now());
     return clamp(now.p + (now.v * STOP_MS) / 2, 0, max);
   }
@@ -216,7 +257,25 @@ export class Scroller {
   follow(top: number, bottom: number): void {
     const height = this.surface.height();
     const max = this.surface.max();
-    const margin = repeating() ? Math.min(FOLLOW_LINES * (bottom - top), Math.max(0, (height - (bottom - top)) / 2)) : 0;
+    const held = repeating();
+    let speed: number | null = null;
+    let row = bottom - top;
+    if (held) {
+      // The cursor's own speed over the last repeats, and the smallest line it has been on while the key is held:
+      // the margin is that many lines, so a taller line does not throw the place to go further on at once.
+      const t = this.frames.now();
+      const pace = this.pace;
+      const continued = pace !== null && t - pace.t > 0 && t - pace.t <= HOLD_LAPSE_MS;
+      if (continued) {
+        row = Math.min(row, pace.row);
+        const step = Math.abs(top - pace.top) / (t - pace.t);
+        speed = pace.speed === null ? step : 0.6 * pace.speed + 0.4 * step;
+      }
+      this.pace = { t, top, row, speed };
+    } else {
+      this.pace = null;
+    }
+    const margin = held ? Math.min(FOLLOW_LINES * row, Math.max(0, (height - (bottom - top)) / 2)) : 0;
     const from = this.destination();
     let to = from;
     if (top - margin < from) to = top - margin;
@@ -227,7 +286,8 @@ export class Scroller {
       if (this.segment.kind !== "still") this.keep = keep;
       return;
     }
-    if (this.toward(to)) this.keep = keep;
+    if (margin > 0 && this.chase(to, speed)) this.keep = keep;
+    else if (margin === 0 && this.toward(to)) this.keep = keep;
   }
 
   /**
@@ -247,6 +307,35 @@ export class Scroller {
     const far = Math.abs(to - now.p) > this.surface.height();
     this.curve(t, now, to, far ? JUMP_MS : FOLLOW_MS, true);
     return !far;
+  }
+
+  /**
+   * Chase `to` from wherever it is now: a held key's cursor. True when it
+   * chased; false when it is more than what shows away, and went there over
+   * JUMP_MS instead, or jumped.
+   */
+  chase(to: number, cursorSpeed: number | null = null): boolean {
+    const t = this.frames.now();
+    to = clamp(to, 0, this.surface.max());
+    this.keep = null;
+    this.letGo();
+    if (this.frames.reduced()) {
+      this.jumpNow(to);
+      return false;
+    }
+    const now = this.now(t);
+    if (Math.abs(to - now.p) > this.surface.height()) {
+      this.curve(t, now, to, JUMP_MS, true);
+      return false;
+    }
+    if (Math.abs(to - now.p) <= CHASE_THERE_PX) {
+      this.jumpNow(to);
+      return true;
+    }
+    const cap = Math.max(CHASE_SPEED, CHASE_PACE * (cursorSpeed ?? 0));
+    this.segment = { kind: "chase", t0: t, p0: now.p, p1: to, cap };
+    this.run();
+    return true;
   }
 
   /** The held key was let go (`null`: any): slow to rest. */
@@ -305,7 +394,7 @@ export class Scroller {
     if (this.put === null || Math.abs(read - this.put) <= MOVED_PX || segment.kind === "still") return;
     const by = read - this.put;
     segment.p0 += by;
-    if (segment.kind === "curve") segment.p1 += by;
+    if (segment.kind === "curve" || segment.kind === "chase") segment.p1 += by;
     if (this.keep) this.keep = { low: this.keep.low + by, high: this.keep.high + by };
     this.put = read;
   }

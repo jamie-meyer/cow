@@ -283,9 +283,10 @@ back to the queue on that day, and `a` keeps it waiting or takes it back.
 **Answering, and permissions.** `a` opens whatever the line asks under the
 line. A digit only marks a choice and `Enter` sends it, so no single key
 answers or grants anything. For a permission request you see the exact
-command or the file and its diff, and bb's choices. bb 0.52 names the file
-of a write that waits on you but not the change: the card shows the file and
-says the change is not known yet. When bb refused something
+command or the file and its diff, and bb's choices. bb 0.52's timeline has
+no row for a write that waits on you, so cow takes the file, and its diff,
+from the thread's events; if bb has not given the diff there, the card says
+the change is not known yet. When bb refused something
 without asking (it does that on a turn another thread started), `a` offers to
 ask again as you, after which bb does ask.
 
@@ -1179,7 +1180,7 @@ sandbox allows work inside", which bb 0.52 reworded from "workspace" to
 "folder"). With another provider, or a bb that words them differently again,
 those refusals are not detected and the rest still works. The file a waiting
 write would change is read from the thread's timeline, or, when the timeline
-names none (bb 0.52), from the thread's events. cow reads the latest
+has no row for it (bb 0.52), from the thread's events. cow reads the latest
 hundred or so events of a thread, and at most 5,000 threads; past that the
 page says some may be missing.
 

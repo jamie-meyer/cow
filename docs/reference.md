@@ -848,8 +848,12 @@ chat in the pane.
   over 120 ms, about 54 pixels further. The opposite key turns round at once.
 - Half pages, pages, `gg` and `G` take 180 ms, however far they go.
 - When the cursor leaves the view, the view eases to show it over 100 ms. While
-  `j` or `k` is held, the cursor line is kept three lines from the edge, and it
-  is never let out of view.
+  `j` or `k` is held, the cursor line is kept three lines from the edge (three
+  of the smallest lines passed, at most half of what shows), and the view
+  chases that place at a speed in proportion to how far behind it is, closing
+  most of it in 45 ms, at most 0.5 pixels a millisecond or 1.2 times the
+  cursor's own speed when that is faster: it starts at once and never moves a
+  line in one frame. The cursor line is never let out of view.
 - The motion is a function of time, so it is the same at any frame rate. With
   the system's "reduce motion" setting, each of these is a jump.
 
@@ -977,13 +981,18 @@ file in …", and the next move reads "grant or deny: press a".
 command and its working directory, or the file and its diff, and bb's reason
 for asking.
 
-The file is not in bb's request; it is in the thread's timeline, on the row
-of the same tool call. bb 0.52 keeps only the latest version of that row,
-and for a write that waits on you the latest names no file. Then cow reads
-the file from the thread's events, where bb named it when the write began.
-bb gives no diff there, so the card shows the file and says the change itself
-is not known yet; it never shows a diff from another version of the write.
-The same paths are what a capability for a directory is checked against. Under that are the decisions bb offers, numbered:
+The file is not in bb's request. On bb 0.50 it is in the thread's timeline,
+on the row of the same tool call, which cow looks for at any depth. bb 0.52's
+timeline has no row at all for a write that waits on you, so cow reads the
+file and its diff from the thread's events for that tool call (the latest
+hundred), where bb gave them when the write began; while
+neither names the file it reads both again, up to five times 0.4 seconds
+apart. A diff is shown only when the event that names the file carries it;
+otherwise the card shows the file and says the change itself is not known
+yet. It never shows a diff from another version of the write. The same paths
+are what a capability for a directory is checked against.
+
+Under that are the decisions bb offers, numbered:
 
 | Decision | Does |
 | --- | --- |

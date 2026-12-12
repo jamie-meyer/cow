@@ -10,45 +10,52 @@ cow on bb 0.52: refused commands are seen again, a write that waits on you
 names its file, and a link to lines marks them without a key.
 
 - **What was broken.** With cow 0.2.35 and earlier on bb 0.52, three things
-  did not work. bb 0.52 reworded the message it refuses a command with
+  did not work, and holding a key in the list jumped instead of easing.
+  bb 0.52 reworded the message it refuses a command with
   ("bb's folder sandbox allows work inside the thread's folders only",
   where it said "workspace"), and cow knew a refusal only by the old words:
   a command bb refused on a turn an agent started was not shown as blocked
-  and nothing reached your queue. bb 0.52's timeline keeps only the latest
-  version of a tool call, and for a write waiting on you that version
-  names no file: the permission card said bb had not said which file, and
-  a capability for a directory never covered the write, so you were asked
-  anyway. And a file opened at given lines (`README.md:40-44`) showed no
+  and nothing reached your queue. bb 0.52's timeline has no row for a
+  write that waits on you, which is where cow read its file and diff: the
+  permission card said bb had not said which file, and a capability for a
+  directory never covered the write, so you were asked anyway. And a file opened at given lines (`README.md:40-44`) showed no
   marked lines and no cursor until a key was pressed.
 - **What it does now.** A refusal is matched on the part of bb's message
   that both wordings share, so the old one is still recognised; the
   limits in the README say this rests on bb's wording. When the timeline
-  names no file for a waiting write, cow reads it from the thread's events,
-  where bb named it when the write began, for the card and for the
-  capability check alike; the timeline's row is still used when it names
-  one. bb gives no diff there, so the card shows the file and says the
-  change itself is not known yet: it never shows a diff that is not the
-  pending one. The reader measures and marks the lines again whenever the
+  has no row for a waiting write, cow reads its file and diff from the
+  thread's events for that tool call, where bb gave them when the write
+  began, for the card and for the capability check alike; the timeline's
+  row is still used when there is one. If the event carries no diff, the
+  card shows the file and says the change itself is not known yet: it
+  never shows a diff that is not the pending one. The reader measures and marks the lines again whenever the
   lines drawn are replaced, which bb's viewer does when its highlighting
   changes; no new timer.
-- **Holding a key in the list.** The view jumped a line each time the
-  cursor moved, instead of easing. The page draws the cursor's move a
+- **Holding a key in the list.** The view jumped a line or more each time
+  the cursor moved, instead of easing. The page draws the cursor's move a
   moment after the key is handled, and by then cow no longer knew the key
-  was held: it kept no margin, so keeping the line in view put the view
-  on it at once. cow now remembers the held key until it is let go (or its
-  repeats stop), and the view eases on every frame as it was meant to.
-  It has been so since the eased scrolling came in; a headless browser
-  never drew enough frames to show it until now.
+  was held: it kept no margin, so keeping the line in view put the view on
+  it at once. And once it knew, an ease that starts from rest fell behind
+  the cursor in a short list (the end-to-end check's is 97 pixels high)
+  and was pulled along a few lines at once. cow now remembers the held key
+  until it is let go (or its repeats stop), and while it is held the view
+  chases the cursor at a speed in proportion to how far behind it is, at
+  most 0.5 pixels a millisecond, or 1.2 times the cursor's own speed when
+  that is faster; its margin is counted in the smallest line the key has
+  passed, so a taller line does not throw it on. With 17-pixel lines every
+  50 ms it moves under 8 pixels a frame, about 0.46 pixels a millisecond,
+  and the line stays in view, in a 97-pixel list as in a tall one. It has
+  been so since the eased scrolling came in; a headless browser never drew
+  enough frames to show it until now.
 - **The card reads again.** While neither the timeline nor the events name
   a waiting write's file, the card reads both again, up to five times
   0.4 seconds apart, and it finds the change in rows a turn holds as well
   as at the top of the timeline.
-- **Still not known.** Why the marks were missing was worked out from bb's
-  code, not seen in a browser. On bb 0.52 the card still showed no file in
-  the first end-to-end run of this version, for a reason not yet known;
-  the run now prints what the card read and what bb's API holds for the
-  request's item, before it waits for the file and again if the wait times
-  out.
+- **Seen on bb 0.52.** The end-to-end run on bb 0.52 found no timeline row
+  for any waiting write, and the card showed the file and its diff from the
+  events each time; the reader's marked lines show without a key. The run
+  still prints, for each waiting write, what the card read and what bb's
+  API holds for the request's item.
 
 ## 0.2.35
 

@@ -373,3 +373,61 @@ test("a held key's cursor followed after its handler has returned, as the page d
   w.pass(FOLLOW_MS + 20);
   assert.equal(w.top(), atRest + 17);
 });
+
+/**
+ * Hold j over a list `height` high whose rows are `rows(i)` pixels, the key repeating every 50 ms after
+ * 300, as the end-to-end check holds it, the cursor followed after the key's handler returns, as the
+ * page draws it. Returns each frame's place and whether the cursor line was in view on it.
+ */
+function holdOverList(height: number, rows: (i: number) => number) {
+  const tops = [0];
+  for (let i = 0; i < 400; i += 1) tops.push(tops[i]! + rows(i));
+  const w = world({ size: tops.at(-1)!, height, start: 0 });
+  let line = 0;
+  const key = (repeat: boolean) => {
+    press("KeyJ", repeat, () => {
+      line += 1;
+    });
+    w.scroller.follow(tops[line]!, tops[line + 1]!);
+  };
+  const frames: { top: number; inView: boolean }[] = [];
+  const record = (seen: number[]) => {
+    for (const top of seen) frames.push({ top, inView: tops[line]! >= top - 1 && tops[line + 1]! <= top + height + 1 });
+  };
+  key(false);
+  record(w.pass(300));
+  for (let held = 300; held < 2000; held += 50) {
+    key(true);
+    record(w.pass(50));
+  }
+  keyReleased("KeyJ");
+  record(w.pass(500));
+  const moves = frames.slice(1).map((frame, i) => Math.abs(frame.top - frames[i]!.top));
+  const first = moves.findIndex((move) => move > 0);
+  const last = moves.length - 1 - [...moves].reverse().findIndex((move) => move > 0);
+  return { frames, moves, during: last - first + 1, moved: moves.filter((move) => move > 0.25).length };
+}
+
+test("held over a short list or a tall one, the view never moves more than half a line a frame, nor faster than the end-to-end check allows", () => {
+  // The end-to-end check: a 17-pixel line every 50 ms is 0.34 pixels a millisecond; it allows less than
+  // 0.6 a millisecond, less than 12 pixels in one frame, and moving on at least 70% of the frames from
+  // the first move to the last. Its list is 97 pixels high.
+  const frameMs = 1000 / 60;
+  for (const height of [97, 500]) {
+    const { frames, moves, during, moved } = holdOverList(height, () => 17);
+    const largest = Math.max(...moves);
+    assert.ok(largest < 17 / 2, `${height}: largest move ${largest}`);
+    assert.ok(largest / frameMs < 0.6, `${height}: ${largest / frameMs} pixels a millisecond`);
+    assert.ok(moved >= Math.max(8, during * 0.7), `${height}: moved on ${moved} of ${during}`);
+    assert.ok(frames.every((frame) => frame.inView), `${height}: the cursor line left the view`);
+    assert.ok(frames.at(-1)!.top > 100, `${height}: it went along, to ${frames.at(-1)!.top}`);
+  }
+});
+
+test("held over lines of two heights, a taller line does not throw the view on: still in view, never a line at once", () => {
+  for (const height of [97, 500]) {
+    const { frames, moves } = holdOverList(height, (i) => (i % 5 === 3 ? 34 : 17));
+    assert.ok(Math.max(...moves) < 12, `${height}: largest move ${Math.max(...moves)}`);
+    assert.ok(frames.every((frame) => frame.inView), `${height}: the cursor line left the view`);
+  }
+});
