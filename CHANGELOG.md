@@ -42,9 +42,15 @@ names its file, and a link to lines marks them without a key.
   chases the cursor at a speed in proportion to how far behind it is, at
   most 0.5 pixels a millisecond, or 1.2 times the cursor's own speed when
   that is faster; its margin is counted in the smallest line the key has
-  passed, so a taller line does not throw it on. With 17-pixel lines every
-  50 ms it moves under 8 pixels a frame, about 0.46 pixels a millisecond,
-  and the line stays in view, in a 97-pixel list as in a tall one. It has
+  passed, so a taller line does not throw it on. In the list it leads: it
+  shows the next four stops the way the cursor goes, so a stop past empty
+  sections' headings (drawn, but no stop) is in view before the cursor
+  skips to it. With 17-pixel lines every 50 ms it moves under 10 pixels a
+  frame, at most 0.55 pixels a millisecond, and the line stays in view, in
+  a 97-pixel list as in a tall one, with up to two such headings between
+  two stops (three in a tall list). Where a line and the next stop cannot
+  both show (three or more such headings in a list under 100 pixels high),
+  the view still moves at once rather than let the line out. It has
   been so since the eased scrolling came in; a headless browser never drew
   enough frames to show it until now.
 - **The card reads again.** While neither the timeline nor the events name

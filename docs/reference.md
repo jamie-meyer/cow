@@ -852,8 +852,14 @@ chat in the pane.
   of the smallest lines passed, at most half of what shows), and the view
   chases that place at a speed in proportion to how far behind it is, closing
   most of it in 45 ms, at most 0.5 pixels a millisecond or 1.2 times the
-  cursor's own speed when that is faster: it starts at once and never moves a
-  line in one frame. The cursor line is never let out of view.
+  cursor's own speed when that is faster (never more than 0.55): it starts at
+  once and never moves a line in one frame. In the list it also leads: it
+  shows the next four stops the way the cursor goes, as far as the cursor line
+  stays in view, so a stop past rows that are none (an empty section's
+  heading) is already in view when the cursor gets there. The cursor line is
+  never let out of view: where a line and the next stop cannot both show (more
+  than about three empty headings between them in a list under 100 pixels
+  high), the view moves at once as far as it must.
 - The motion is a function of time, so it is the same at any frame rate. With
   the system's "reduce motion" setting, each of these is a jump.
 

@@ -117,7 +117,7 @@ import { OUTSIDE_STATE_TEXT, type OutsideLine, notListedText, outsideArchiveBloc
 import { type AutomationGroup, isAutomationRow, lastResultText, nextRunText, olderText, runThreadIds, scriptOutput } from "./automations.ts";
 import { useAutomations } from "./automationsData.ts";
 import { CHAT_STEP_PX, atEnd, attachWheelEscape, chatScroller, outputBelow, scrollChat as scrollChatBy } from "./chatScroll.ts";
-import { followInto, scrollKey, settleAll } from "./scroll.ts";
+import { LEAD_STOPS, followInto, scrollKey, settleAll } from "./scroll.ts";
 import { useReader } from "./reader/Reader.tsx";
 import { ContextCard, readCardHidden, rememberCardHidden, useCard } from "./ContextCard.tsx";
 import { cardThreadOf } from "./card.ts";
@@ -311,6 +311,13 @@ const LEGEND: readonly { state: LineState; name?: string; short: string; long: s
     long: "Finished: its newest turn was not one you started, so its reply went to the thread that started it. It waits under To settle for one decision of yours: archive it (e, which first asks what it came to: done, partial, redone or dropped, or Enter for unsaid), park it (p), keep it (z), or carry on with it (Enter, then i). o says what it came to without archiving it, and the line then reads “came to: …”; L shows the ledger of what workers came to. Lines with a reply you have not seen come first, marked unread, then the oldest. Its age turns warm after 3 days and red after 7; that never puts it in the queue. A finished member stays in its group, dimmed, for 2 days first. An archived line is listed under Archived for 2 days. A project is never done unless you archive it.",
   },
 ];
+
+/** The element a cursor stop is drawn as in the list: a line, a to-do, a section's heading or an automation. */
+export function stopElement(list: ParentNode, id: string): Element | null {
+  if (isAutomationRow(id)) return list.querySelector(`[data-cow-automation="${CSS.escape(id.slice("automation:".length))}"]`);
+  const at = CSS.escape(id);
+  return list.querySelector(`[data-cow-line="${at}"], [data-cow-todo="${at}"], [data-cow-section="${at}"], [data-cow-outside-line="${at}"]`);
+}
 
 function Glyph({ state }: { state: LineState }) {
   return (
@@ -2480,7 +2487,14 @@ function OverviewScreen({
 
   useLayoutEffect(() => {
     const root = rootRef.current;
-    followInto(root?.querySelector(".cow-main .cow-cur"));
+    // The stops either side of the cursor's: a held key's view leads to the next one, past rows that are no stop.
+    const list = root?.querySelector<HTMLElement>(".cow-main") ?? null;
+    const at = selected === null ? -1 : order.indexOf(selected);
+    const stop = (index: number) => (list && at >= 0 && order[index] !== undefined ? stopElement(list, order[index]) : null);
+    followInto(root?.querySelector(".cow-main .cow-cur"), {
+      before: Array.from({ length: LEAD_STOPS }, (_, i) => stop(at - 1 - i)),
+      after: Array.from({ length: LEAD_STOPS }, (_, i) => stop(at + 1 + i)),
+    });
     followInto(root?.querySelector(".cow-queue .cow-cur"));
   }, [selected]);
 

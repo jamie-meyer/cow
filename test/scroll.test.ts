@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { END_CHASE_MS, FOLLOW_MS, HOLD_SPEED, JUMP_MS, STEP_MS, STOP_MS, Scroller, type Frames, type Surface, keyReleased, whilePressing } from "../src/scroll.ts";
+import { END_CHASE_MS, FOLLOW_MS, HOLD_SPEED, JUMP_MS, LEAD_STOPS, STEP_MS, STOP_MS, Scroller, type Frames, type Surface, keyReleased, leadEdge, whilePressing } from "../src/scroll.ts";
 
 /** A page of `size` pixels showing `height` of them, and a clock that moves only when told. */
 function world({ size = 100_000, height = 500, start = 10_000, hz = 60, reduced = false } = {}) {
@@ -430,4 +430,83 @@ test("held over lines of two heights, a taller line does not throw the view on: 
     assert.ok(Math.max(...moves) < 12, `${height}: largest move ${Math.max(...moves)}`);
     assert.ok(frames.every((frame) => frame.inView), `${height}: the cursor line left the view`);
   }
+});
+
+/**
+ * Hold j over a list like cow's: lines of 17 pixels (a 5-pixel gap between groups), and between blocks of
+ * them `skip` empty sections' headings (24 pixels each, a 17-pixel line under a 6-pixel margin and a rule),
+ * which are drawn but are no stop, then a heading that is a stop. The view is told where the stops ahead
+ * and behind are, as the list tells it.
+ */
+function holdOverStops(height: number, skip: number) {
+  const stops: { top: number; bottom: number }[] = [];
+  let y = 4;
+  for (let block = 0; block < 5; block += 1) {
+    for (let i = 0; i < 6; i += 1) {
+      if (i === 3) y += 5;
+      stops.push({ top: y, bottom: y + 17 });
+      y += 17;
+    }
+    y += 24 * skip + 7;
+    stops.push({ top: y, bottom: y + 17 });
+    y += 17;
+  }
+  const w = world({ size: y + 6, height, start: 0 });
+  let at = 0;
+  const key = (repeat: boolean) => {
+    press("KeyJ", repeat, () => {
+      at = Math.min(at + 1, stops.length - 1);
+    });
+    const around = (dir: 1 | -1) => Array.from({ length: LEAD_STOPS }, (_, i) => stops[at + dir * (i + 1)]).filter((stop) => stop !== undefined);
+    w.scroller.follow(stops[at]!.top, stops[at]!.bottom, { before: around(-1), after: around(1) });
+  };
+  const frames: { top: number; inView: boolean }[] = [];
+  const record = (seen: number[]) => {
+    for (const top of seen) frames.push({ top, inView: stops[at]!.top >= top - 1 && stops[at]!.bottom <= top + height + 1 });
+  };
+  key(false);
+  record(w.pass(300));
+  for (let held = 300; held < 2000; held += 50) {
+    key(true);
+    record(w.pass(50));
+  }
+  keyReleased("KeyJ");
+  record(w.pass(500));
+  const moves = frames.slice(1).map((frame, i) => Math.abs(frame.top - frames[i]!.top));
+  const first = moves.findIndex((move) => move > 0);
+  const last = moves.length - 1 - [...moves].reverse().findIndex((move) => move > 0);
+  return { frames, moves, during: last - first + 1, moved: moves.filter((move) => move > 0.25).length };
+}
+
+test("held over stops with headings between them that are no stop, the view leads, so the cursor is in view and nothing jumps", () => {
+  const frameMs = 1000 / 60;
+  // Up to two such headings, in the end-to-end check's 97-pixel list as in taller ones; three in a tall one.
+  for (const [height, skip] of [[97, 0], [97, 1], [97, 2], [150, 2], [300, 2], [500, 1], [500, 3]] as const) {
+    const { frames, moves, during, moved } = holdOverStops(height, skip);
+    const largest = Math.max(...moves);
+    assert.ok(largest < 12 && largest / frameMs < 0.6, `${height} px, ${skip} skipped: largest move ${largest}`);
+    assert.ok(moved >= Math.max(8, during * 0.7), `${height} px, ${skip} skipped: moved on ${moved} of ${during}`);
+    assert.ok(frames.every((frame) => frame.inView), `${height} px, ${skip} skipped: the cursor line left the view`);
+  }
+});
+
+test("where a line and the next stop do not fit in the view together, the line is still never let out of view", () => {
+  // 97 pixels, three headings skipped: from the line's top to the next stop's bottom is 17 + 3 × 24 + 7 + 17 =
+  // 113 pixels, more than shows, so landing there moves the view at least 16 pixels in one frame. The line
+  // stays in view; the move is a jump, and no ease can avoid it.
+  const { frames, moves } = holdOverStops(97, 3);
+  assert.ok(frames.every((frame) => frame.inView));
+  assert.ok(Math.max(...moves) >= 113 - 97);
+});
+
+test("a held key's view leads to the stops ahead that fit with the line, and no further than the line's own edge", () => {
+  // Going down from a line at 100..117 in a view 97 high, a margin of 40 and lines of 17.
+  assert.equal(leadEdge(1, 100, 117, 40, 17, 97, []), 157);
+  // The next stops fit with the line: lead to the last that does, a line past it.
+  assert.equal(leadEdge(1, 100, 117, 40, 17, 97, [{ top: 117, bottom: 134 }, { top: 158, bottom: 175 }]), 192);
+  // One does not: as far as the line's top stays in view.
+  assert.equal(leadEdge(1, 100, 117, 40, 17, 97, [{ top: 117, bottom: 134 }, { top: 190, bottom: 213 }]), 197);
+  // Going up, the same the other way.
+  assert.equal(leadEdge(-1, 100, 117, 40, 17, 97, [{ top: 83, bottom: 100 }]), 60);
+  assert.equal(leadEdge(-1, 300, 317, 40, 17, 97, [{ top: 200, bottom: 217 }]), 220);
 });

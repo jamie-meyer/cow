@@ -7088,6 +7088,14 @@ async function main() {
       const ms = (time) => Math.round(time - t0);
       const cursorMoves = listTimed.filter((sample, i) => i > 0 && sample[1][4] !== listTimed[i - 1][1][4]).map((sample) => ms(sample[0]));
       console.log(`  note: holding j, frames (ms:scrollTop) ${listTimed.map((sample) => `${ms(sample[0])}:${Math.round(sample[1][0] * 10) / 10}`).join(" ")} | cursor moved at ${cursorMoves.join(" ")} | j at ${keyTimes.map(ms).join(" ")}`);
+      // Where the cursor's line was on each frame it moved: in the list's content (scrollTop plus its place in the
+      // view), and against the view's edges (+ inside, - outside). A jump of more than a line is a skip over rows
+      // that are no stop.
+      const round = (value) => Math.round(value * 10) / 10;
+      const landed = listTimed
+        .filter((sample, i) => i > 0 && sample[1][4] !== listTimed[i - 1][1][4] && sample[1][1] !== null)
+        .map(([time, [top, fromTop, fromBottom, , id]]) => `${ms(time)}:${String(id).slice(-6)}@${round(top + fromTop)}..${round(top + movers.height - fromBottom)}(${round(fromTop)}/${round(fromBottom)})`);
+      console.log(`  note: holding j, the cursor's line where it moved (ms:line@content top..bottom(from the view's top/bottom edge)) ${landed.join(" ")}`);
       // Writes by cow's scroller on most frames, and scroll events only after them, mean the view eases; scroll events with no write before them mean the browser moved it.
       const callers = [...new Set(movers.writes.map((write) => write[2]))].slice(0, 3);
       console.log(`  note: holding j, list ${movers.height}px high, reduced motion ${movers.reduced}; scrollTop writes (ms:value) ${movers.writes.map((write) => `${ms(write[0])}:${write[1]}`).join(" ")} by ${callers.join(" ; ") || "nothing"} | scroll events ${movers.scrolls.map((scroll) => `${ms(scroll[0])}:${Math.round(scroll[1] * 10) / 10}`).join(" ")}`);

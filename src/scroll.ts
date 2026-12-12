@@ -36,6 +36,45 @@ export interface Surface {
   height(): number;
 }
 
+/** Where the next stops before and after the cursor's are, nearest first, in the surface's own coordinates. */
+export interface Around {
+  before: readonly { top: number; bottom: number }[];
+  after: readonly { top: number; bottom: number }[];
+}
+
+/** How many stops ahead a held key's view looks. */
+export const LEAD_STOPS = 4;
+
+/**
+ * Where a held key's view wants its edge, going `way` from the line `top`
+ * to `bottom` with `margin` kept: past the stops ahead too, with a line of
+ * `row` to spare, as far as the line itself stays in a view `height` high.
+ * A stop too far to show with the line puts the line at the far edge: the
+ * nearest the view can get to it.
+ */
+export function leadEdge(way: 1 | -1, top: number, bottom: number, margin: number, row: number, height: number, ahead: readonly { top: number; bottom: number }[]): number {
+  if (way > 0) {
+    let edge = bottom + margin;
+    for (const stop of ahead.slice(0, LEAD_STOPS)) {
+      if (stop.bottom + row <= top + height) edge = Math.max(edge, stop.bottom + row);
+      else {
+        edge = Math.max(edge, Math.min(stop.bottom + row, top + height));
+        break;
+      }
+    }
+    return edge;
+  }
+  let edge = top - margin;
+  for (const stop of ahead.slice(0, LEAD_STOPS)) {
+    if (stop.top - row >= bottom - height) edge = Math.min(edge, stop.top - row);
+    else {
+      edge = Math.min(edge, Math.max(stop.top - row, bottom - height));
+      break;
+    }
+  }
+  return edge;
+}
+
 /** Time and frames: the browser's, or a test's. */
 export interface Frames {
   now(): number;
@@ -60,8 +99,10 @@ export const FOLLOW_MS = 100;
 export const CHASE_MS = 45;
 /** ... and never moves faster than this, in pixels a millisecond, about a 17-pixel line in two frames, */
 export const CHASE_SPEED = 0.5;
-/** ... unless the cursor goes faster: then this many times the cursor's speed, so it keeps up. */
+/** ... unless the cursor goes faster: then this many times the cursor's speed, so it keeps up, */
 export const CHASE_PACE = 1.2;
+/** ... but never more than this: under the 0.6 pixels a millisecond a person's eye takes for a glide, not a jump. */
+export const CHASE_MOST = 0.55;
 /** Nearer than this to where it is going, a chase is there. */
 const CHASE_THERE_PX = 0.25;
 /** A held key whose repeats stop arriving, its release missed, is let go after this long. */
@@ -184,7 +225,7 @@ export class Scroller {
   /** The held key, its direction, and when it last repeated. */
   private held: { code: string; dir: 1 | -1; last: number } | null = null;
   /** While a held key moves the cursor: where its line last was, when, the smallest line it has been on, and its speed over the last repeats. */
-  private pace: { t: number; top: number; row: number; speed: number | null } | null = null;
+  private pace: { t: number; top: number; row: number; speed: number | null; way: -1 | 0 | 1 } | null = null;
   /** While following the cursor: the place each frame must stay within, so the cursor line shows. */
   private keep: { low: number; high: number } | null = null;
 
@@ -252,9 +293,12 @@ export class Scroller {
 
   /**
    * Bring the part from `top` to `bottom` (in the surface's own coordinates)
-   * into view the least way, as the cursor moves onto it.
+   * into view the least way, as the cursor moves onto it. `around` is where
+   * the stops before and after it are, when the caller knows: while a key is
+   * held the view leads, so the stop the cursor goes to next is already in
+   * view when it gets there, however much lies between that is no stop.
    */
-  follow(top: number, bottom: number): void {
+  follow(top: number, bottom: number, around?: Around): void {
     const height = this.surface.height();
     const max = this.surface.max();
     const held = repeating();
@@ -266,20 +310,35 @@ export class Scroller {
       const t = this.frames.now();
       const pace = this.pace;
       const continued = pace !== null && t - pace.t > 0 && t - pace.t <= HOLD_LAPSE_MS;
+      let way: -1 | 0 | 1 = 0;
       if (continued) {
         row = Math.min(row, pace.row);
         const step = Math.abs(top - pace.top) / (t - pace.t);
-        speed = pace.speed === null ? step : 0.6 * pace.speed + 0.4 * step;
+        // From a plain press the time between is the keyboard's delay, not its repeat: no speed from it.
+        speed = pace.way === 0 && pace.speed === null ? null : pace.speed === null ? step : 0.6 * pace.speed + 0.4 * step;
+        way = top > pace.top ? 1 : top < pace.top ? -1 : pace.way;
       }
-      this.pace = { t, top, row, speed };
+      this.pace = { t, top, row, speed, way };
     } else {
-      this.pace = null;
+      // A plain press: where the cursor was, so that the first repeat knows which way it goes.
+      this.pace = { t: this.frames.now(), top, row, speed: null, way: 0 };
     }
     const margin = held ? Math.min(FOLLOW_LINES * row, Math.max(0, (height - (bottom - top)) / 2)) : 0;
+    // Which way it goes, and what the cursor reaches next that way.
+    const way = held && this.pace?.way ? this.pace.way : 0;
     const from = this.destination();
+    // Show this line with its margin; going on, the stops ahead too, as far as this line stays in view.
+    const want = { top: top - margin, bottom: bottom + margin };
+    if (way > 0 && around) want.bottom = leadEdge(1, top, bottom, margin, row, height, around.after);
+    if (way < 0 && around) want.top = leadEdge(-1, top, bottom, margin, row, height, around.before);
     let to = from;
-    if (top - margin < from) to = top - margin;
-    else if (bottom + margin > from + height) to = bottom + margin - height;
+    if (way > 0 && around) {
+      // Going down, led: only on down, never past this line's top.
+      to = Math.min(Math.max(from, want.bottom - height), top);
+    } else if (way < 0 && around) {
+      to = Math.max(Math.min(from, want.top), bottom - height);
+    } else if (want.top < from) to = want.top;
+    else if (want.bottom > from + height) to = want.bottom - height;
     to = clamp(to, 0, max);
     const keep = { low: clamp(bottom - height, 0, max), high: clamp(top, 0, max) };
     if (to === from) {
@@ -310,9 +369,9 @@ export class Scroller {
   }
 
   /**
-   * Chase `to` from wherever it is now: a held key's cursor. True when it
-   * chased; false when it is more than what shows away, and went there over
-   * JUMP_MS instead, or jumped.
+   * Chase `to` from wherever it is now: a held key's cursor. More than what
+   * shows away, it goes there over JUMP_MS instead. False only when it jumped
+   * (reduce motion): nothing is left to hold in view.
    */
   chase(to: number, cursorSpeed: number | null = null): boolean {
     const t = this.frames.now();
@@ -325,14 +384,15 @@ export class Scroller {
     }
     const now = this.now(t);
     if (Math.abs(to - now.p) > this.surface.height()) {
+      // Further than what shows: over a jump's time, the line still held in view on every frame.
       this.curve(t, now, to, JUMP_MS, true);
-      return false;
+      return true;
     }
     if (Math.abs(to - now.p) <= CHASE_THERE_PX) {
       this.jumpNow(to);
       return true;
     }
-    const cap = Math.max(CHASE_SPEED, CHASE_PACE * (cursorSpeed ?? 0));
+    const cap = Math.min(CHASE_MOST, Math.max(CHASE_SPEED, CHASE_PACE * (cursorSpeed ?? 0)));
     this.segment = { kind: "chase", t0: t, p0: now.p, p1: to, cap };
     this.run();
     return true;
@@ -529,14 +589,20 @@ export function scrollParent(element: Element): HTMLElement | null {
 }
 
 /** Bring an element into view the least way, eased: the cursor following. Instead of scrollIntoView({ block: "nearest" }). */
-export function followInto(element: Element | null | undefined): void {
+export function followInto(element: Element | null | undefined, around?: { before: readonly (Element | null)[]; after: readonly (Element | null)[] }): void {
   if (!element) return;
   const parent = scrollParent(element);
   if (!parent) return;
-  const box = element.getBoundingClientRect();
   const frame = parent.getBoundingClientRect();
-  const top = box.top - frame.top - parent.clientTop + parent.scrollTop;
-  scrollerOf(parent).follow(top, top + box.height);
+  const place = (el: Element | null): { top: number; bottom: number } | null => {
+    if (!el || !parent.contains(el)) return null;
+    const box = el.getBoundingClientRect();
+    const top = box.top - frame.top - parent.clientTop + parent.scrollTop;
+    return { top, bottom: top + box.height };
+  };
+  const at = place(element)!;
+  const places = (els: readonly (Element | null)[]) => els.map(place).filter((box): box is { top: number; bottom: number } => box !== null);
+  scrollerOf(parent).follow(at.top, at.bottom, around ? { before: places(around.before), after: places(around.after) } : undefined);
 }
 
 /** Scroll an element by key: a step down or up of `size` pixels. */
