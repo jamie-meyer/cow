@@ -20,6 +20,7 @@ import {
   useSdk,
 } from "@get-bb/plugin-sdk/app";
 import type { PluginNavPanelProps } from "@get-bb/plugin-sdk/app";
+import { version } from "../package.json";
 import type { MainState, rpcContract } from "../server.ts";
 import { type BriefSheetControl, useBriefSheet } from "./BriefSheet.tsx";
 import { TextPrompt } from "./prompts.tsx";
@@ -3316,7 +3317,10 @@ function OverviewScreen({
           )}
         </div>
 
-        <UsageLine data={limits} now={now} />
+        <div className="cow-usage-row">
+          <UsageLine data={limits} now={now} />
+          <span>cow v{version}</span>
+        </div>
         <footer className="cow-foot">
           {saving !== null ? (
             <TextPrompt
