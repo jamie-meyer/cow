@@ -31,7 +31,8 @@ The rules behind each idea, in full, are in
 
 ## Install
 
-You need bb 0.49 or later (0.52.0 is the one tested) and `git` on your `PATH`.
+You need bb 0.49 or later and `git` on your `PATH`. We used bb 0.52.0
+for the local build.
 
 ```sh
 bb plugin install 'git:https://github.com/jamie-meyer/cow.git@^0.2.0'
@@ -1194,10 +1195,16 @@ signed, method by method" in [docs/reference.md](docs/reference.md).
 
 ## Limits, and what cow rests on
 
-**Tested on one combination.** bb 0.52.0 on macOS with the Claude Code
-provider and the page in Chrome. cow builds against Plugin SDK 0.6.132.
-The tested bb supplies SDK 0.6.255. The manifest allows bb versions
-from 0.49 (accepted but not tested) and SDK versions from 0.6.132.
+**What we checked.** We last ran live browser checks in Chrome on macOS
+with cow 0.2.37, bb 0.52.0 and the Claude Code provider.
+For cow 0.2.38 we ran the unit tests, checked the types and built the
+plugin locally with bb. The isolated Chromium checks used simulated bb
+data. We did not run the live end-to-end suite or the paid checker for
+0.2.38.
+
+cow builds against Plugin SDK 0.6.132. bb 0.52.0 supplies SDK 0.6.255.
+The manifest allows bb versions from 0.49 (accepted but not tested)
+and SDK versions from 0.6.132.
 On a bb of another major or minor version the page says so once.
 
 **It reads bb the way the tested bb behaves.** A thread's state is worked out from
