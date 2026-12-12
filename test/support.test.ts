@@ -30,6 +30,7 @@ test("the README lists the experimental surfaces and the docs name the tested ve
   for (const surface of EXPERIMENTAL_SURFACES) assert.ok(readme.includes(`\`${surface.name}\``), surface.name);
   for (const value of [TESTED.bb, TESTED.pluginSdk, TESTED.provider, TESTED.os]) assert.ok(readme.includes(value), value);
   assert.ok(read("docs/reference.md").includes(`tested bb ${TESTED.bb}`));
+  assert.ok(read("PLUGIN_OVERVIEW.md").includes(`Tested on bb ${TESTED.bb}`));
 });
 
 test("the manifest, the changelog and the tested versions agree", () => {

@@ -36,7 +36,7 @@ a thread's checkout is on.
 
 ## Requirements
 
-bb 0.49 or later, which is accepted and not tested. Tested on bb 0.50.1
+The minimum is bb 0.49. Tested on bb 0.52.0
 with the Claude Code provider on macOS. It uses parts of
 bb's plugin interface that bb marks experimental, so a newer bb may break
 parts of it.
