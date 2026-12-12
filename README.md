@@ -31,7 +31,7 @@ The rules behind each idea, in full, are in
 
 ## Install
 
-You need bb 0.49 or later (0.50.1 is the one tested) and `git` on your `PATH`.
+You need bb 0.49 or later (0.52.0 is the one tested) and `git` on your `PATH`.
 
 ```sh
 bb plugin install 'git:https://github.com/jamie-meyer/cow.git@^0.2.0'
@@ -1194,12 +1194,11 @@ signed, method by method" in [docs/reference.md](docs/reference.md).
 
 ## Limits, and what cow rests on
 
-**Tested on one combination.** bb 0.50.1, Plugin SDK 0.6.132, the Claude Code
-provider, macOS, with the page in Chrome. The end-to-end checks are run on
-that bb before a release. Nothing else is tested. The manifest accepts any bb
-from 0.49, which is accepted and not tested, and any SDK from 0.6.132, so
-a newer bb will install cow too; on a bb of another minor version the page
-says so once.
+**Tested on one combination.** cow's browser checks for 0.2.37 ran on
+bb 0.52.0 on macOS with Chrome and the Claude Code provider. cow builds
+against Plugin SDK 0.6.132. The tested bb supplies SDK 0.6.255.
+The manifest accepts bb from 0.49 and the SDK from 0.6.132. On a bb of
+another major or minor version the page says so once.
 
 **It reads bb the way the tested bb behaves.** A thread's state is worked out from
 bb's thread list and event log. Detecting a permission bb refused without

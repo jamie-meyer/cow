@@ -4,6 +4,30 @@ What changed for someone who uses cow. Versions are tags in this repository:
 `v0.2.1` is the commit `bb plugin install` gives you for a range that allows
 0.2.1.
 
+## 0.2.38
+
+Switch Main twice and the first Main's open asks and permission requests
+still wait on its own line, even if you archive the one in between.
+`bb cow status` lists earlier contacts for Main and projects, newest first.
+An older page can no longer undo a switch once another thread has taken
+that place.
+
+Press `f` and follow the hint on a merge mark, a brief's trial merge or a
+merge ask to see the local command and the two commits cow tried. The
+trial checks for conflicts only. It leaves out uncommitted changes and
+runs no tests. Neither the brief nor the ask pins those commits.
+
+On a retry you can see up to three attempts, kept in memory for the same
+checkout and the same two commits. Reading a saved result adds no attempt.
+If the check expires or a refresh fails, the result is unknown. A warning
+marked `stale` tells you what happened before.
+
+When the context card shows pull request checks, it says
+`PR · checked commit unknown`. The pull request plugin reports their
+status without saying which commit they cover.
+
+The version notice now treats bb 0.52 as the tested minor release.
+
 ## 0.2.37
 
 The page still opens on **All**. Press `0` to return to the complete queue from any view.

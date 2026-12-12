@@ -662,15 +662,27 @@ ask, a notification or a queue entry of its own.
 which compares commits. When there are any, the line, the card and
 `status` say so instead of counting them.
 
+**Trial details.** Press `f` and follow the hint on the merge mark, the
+trial merge in a brief or a merge ask. `q` takes you back. The details
+show the command, the commits and the attempts in the checkout host's
+time. Neither a brief nor an ask pins the commits. The watch keeps up to
+three attempts in memory for the same checkout and pair of commits while
+the checkout is cached. Reading a saved result adds no attempt.
+
+If the check expires or a refresh fails, the current result is unknown.
+The page can still show the last conflict or failed attempt for that
+checkout, marked `stale`. A retry shows earlier attempts only when both
+commits match.
+
 **When it is worked out.** The page asks for the finished workers it shows,
 every 30 seconds and when the server says an answer changed. cow's server
 looks at one environment at most every 30 seconds, and only while a page or
 `bb cow status` asks. A look first reads the two tips (the branch's and the
-base's); when neither has moved since the last answer, that answer stands
-and only whether there are uncommitted changes is read again. The counts
-and the trial merge are worked out again only when one of the tips has
-moved. Each look runs in cow's host entry, on the machine the checkout is
-on, holding that repository: never more than one git process per
+base's). When neither has moved since a successful check, the answer stands
+and only whether there are uncommitted changes is read again. cow works out
+the counts and tries the merge again when either tip moves or after a
+failed check. Each look runs in cow's host entry on the machine with the
+checkout. cow runs at most one git process per
 repository at a time (worktrees of one repository count as one), at most
 three repositories at once, and at most 15 seconds per repository, after
 which the process is killed. A failure, a timeout, a host that does not
@@ -700,7 +712,8 @@ it):
   name a filter, `git check-attr filter` and one more `git diff
   --name-only` that compares by recorded size and time. A submodule counts
   when its commit moved;
-- only when a tip moved: `git rev-list --left-right --count <base>...<head>`,
+- on the first look, when a tip moved or after a failed check,
+  `git rev-list --left-right --count <base>...<head>`,
   then, with commits ahead and detached, `git merge-tree --write-tree
   --name-only --no-messages -z <base> <head>` and, when it is clean, `git
   rev-parse <base>^{tree}`. A file whose attributes name a merge driver is
@@ -2714,10 +2727,9 @@ leave a notice in the queue until you acknowledge it.
 
 ### What cow cannot guarantee
 
-What was tried, on the tested bb (bb 0.50.1 for this version), from inside a sandboxed agent's own turn (a
-fixture thread running one script of ordinary commands in bb's command
-sandbox). `npm run e2e` runs it every time: see "the probe" in
-`scripts/e2e.mjs`.
+The probe in `scripts/e2e.mjs` tries the following from inside a sandboxed
+agent's own turn. A fixture thread runs one script of ordinary commands in
+bb's command sandbox as part of `npm run e2e`.
 
 | Route | Result |
 | --- | --- |
@@ -2792,7 +2804,7 @@ So, plainly:
   at then, and allowed if a capability covers it.
 - A page left open from before an update keeps the code it loaded. One from
   before signing existed cannot act until it is reloaded.
-- cow reads bb as the tested bb 0.50.1 behaves with the Claude Code provider.
+- cow reads bb as the tested bb 0.52.0 behaves with the Claude Code provider.
 
 Capabilities, the log and the notices are for control and for noticing. What
 you allow is still decided by what you put in a rule and who you give it to.
@@ -3004,6 +3016,8 @@ permission is touched. A Main's thread before has no parent: it is listed
 directly under the new Main, on the page and in `bb cow status`, without a
 link in bb, so that bb neither notifies nor archives it with Main; its own
 asks, requests and unread reply stay on its line, in the queue.
+This holds for each earlier Main after several switches, even if you
+archive one in between.
 
 **A step that fails** stops the move: the record says which steps were done
 and which failed. The new thread's line is in the queue with that, and `a`
@@ -3018,13 +3032,18 @@ to its parent and notifications, then its section (for a Main, the section
 only); then Main back to the thread it was, if it is still the new one, or
 the project mark off, if the move set it. A thread archived or deleted
 since is skipped with a note. A step that fails to come back leaves the
-record part-way, as above.
+record part-way, as above. Once a later switch has given the role to
+another thread, cow refuses to undo the earlier switch, even if a page
+still offers it.
 
 **Status.** In `bb cow status`, a line says `[offered to take the place of
 “<title>” (<id>), Main: the person answers on cow's page]`, `[took the
 place of “<title>” (<id>), a project]`, or, on the thread before, `[its
 place was taken by <id>]`; in `--json`, the same as `place` with `offer`,
-`tookPlaceOf` or `placeTakenBy`. No command takes a place.
+`tookPlaceOf` or `placeTakenBy`. After consecutive switches of Main or a
+project, the current thread's line lists earlier contacts, newest first,
+including archived threads. In JSON, `place.previousThreadIds` starts with
+the thread whose place it took. No command takes a place.
 
 **Not a security boundary.** Any thread can begin a thread with that line;
 the offer is only shown. Only the signed action moves anything.

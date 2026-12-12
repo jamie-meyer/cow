@@ -25,10 +25,11 @@ test("the list of experimental surfaces is exactly what the code uses", () => {
   assert.deepEqual([...used].sort(), EXPERIMENTAL_SURFACES.map((surface) => surface.name).sort());
 });
 
-test("the README names every experimental surface and the tested versions", () => {
+test("the README lists the experimental surfaces and the docs name the tested versions", () => {
   const readme = read("README.md");
   for (const surface of EXPERIMENTAL_SURFACES) assert.ok(readme.includes(`\`${surface.name}\``), surface.name);
   for (const value of [TESTED.bb, TESTED.pluginSdk, TESTED.provider, TESTED.os]) assert.ok(readme.includes(value), value);
+  assert.ok(read("docs/reference.md").includes(`tested bb ${TESTED.bb}`));
 });
 
 test("the manifest, the changelog and the tested versions agree", () => {
@@ -37,7 +38,18 @@ test("the manifest, the changelog and the tested versions agree", () => {
   assert.equal(manifest.engines.bbPluginSdk, `>=${TESTED.pluginSdk}`);
   assert.equal(manifest.engines.bb, `>=${MINIMUM_BB}`);
   assert.ok(read("CHANGELOG.md").includes(`## ${manifest.version}`), "the changelog has an entry for the manifest's version");
-  assert.equal((JSON.parse(read("package-lock.json")) as { version: string }).version, manifest.version);
+  const lock = JSON.parse(read("package-lock.json")) as { version: string; packages: { "": { version: string } } };
+  assert.equal(lock.version, manifest.version);
+  assert.equal(lock.packages[""].version, manifest.version);
+});
+
+test("the page treats bb 0.52 as the tested minor", () => {
+  assert.equal(TESTED.bb, "0.52.0");
+  assert.equal(outsideTested("0.50.1"), "older");
+  assert.equal(outsideTested("0.51.9"), "older");
+  assert.equal(outsideTested("0.52.0"), null);
+  assert.equal(outsideTested("0.52.1"), null);
+  assert.equal(outsideTested("0.53.0"), "newer");
 });
 
 test("a bb of another minor or major release is outside what was tested; a patch release is not", () => {
@@ -56,8 +68,8 @@ test("a development build and an unreadable version say nothing", () => {
 });
 
 test("the aside names the running version and the tested one", () => {
-  assert.match(outsideText("0.51.2", "newer"), /bb 0\.51\.2.*tested on bb 0\.50.*experimental/);
-  assert.match(outsideText("0.40.0", "older"), /bb 0\.40\.0.*built for bb 0\.50/);
+  assert.match(outsideText("0.53.2", "newer"), /bb 0\.53\.2.*tested on bb 0\.52.*experimental/);
+  assert.match(outsideText("0.40.0", "older"), /bb 0\.40\.0.*built for bb 0\.52/);
 });
 
 test("cow's theme is recognised under whatever id cow is installed", () => {

@@ -4,7 +4,7 @@
 /** The one combination cow is tested on. Anything else may work; it is not tested. */
 export const TESTED = {
   /** The bb release the checks are run on before a release: the one installed then. */
-  bb: "0.50.1",
+  bb: "0.52.0",
   /** The Plugin SDK version cow is compiled against. */
   pluginSdk: "0.6.132",
   /** The agent provider the fixtures and the checker ran on. */

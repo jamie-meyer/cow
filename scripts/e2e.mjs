@@ -8794,6 +8794,8 @@ async function main() {
     // A new window starts from the stored Main; with that one archived it has none, as on a first run.
     fresh = await newTab(PORT);
     // In this window alone: bb reports another version and another theme, so both asides have something to say.
+    const newerVersion = "0.53.2";
+    const newerAside = `bb:${newerVersion}`;
     await fresh.send("Page.enable");
     await fresh.send("Page.addScriptToEvaluateOnNewDocument", {
       source: `(() => {
@@ -8801,7 +8803,7 @@ async function main() {
       window.fetch = async (...args) => {
         const response = await real(...args);
         const url = String(args[0]?.url ?? args[0]);
-        const swap = url.includes("/api/v1/system/version") ? (text) => text.replace(/"currentVersion":"[^"]*"/, '"currentVersion":"0.51.2"') : url.includes("/api/v1/system/config") ? (text) => text.replace(/"themeId":"[^"]*"/g, '"themeId":"default"') : null;
+        const swap = url.includes("/api/v1/system/version") ? (text) => text.replace(/"currentVersion":"[^"]*"/, '"currentVersion":"${newerVersion}"') : url.includes("/api/v1/system/config") ? (text) => text.replace(/"themeId":"[^"]*"/g, '"themeId":"default"') : null;
         if (!swap || !response.ok) return response;
         return new Response(swap(await response.text()), { status: response.status, headers: response.headers });
       };
@@ -8824,7 +8826,7 @@ async function main() {
     asides = await asideTexts();
     check(
       "on a bb outside the tested range the page says so, quietly, naming both versions; with another theme active it mentions cow's own and how to turn it on",
-      /This is bb 0\.51\.2\. cow was tested on bb 0\.50/.test(asides["bb:0.51.2"] ?? "") && (asides.theme ?? "").includes(`bb theme set plugin:${PLUGIN}:cow`) && (asides.theme ?? "").includes("bb theme reset"),
+      (asides[newerAside] ?? "").includes(`This is bb ${newerVersion}. cow was tested on bb 0.52`) && (asides.theme ?? "").includes(`bb theme set plugin:${PLUGIN}:cow`) && (asides.theme ?? "").includes("bb theme reset"),
       JSON.stringify(asides).slice(0, 300),
     );
     await fresh.eval(`document.querySelectorAll("[data-cow-aside-dismiss]").forEach((button) => button.click()); true`);
@@ -8838,12 +8840,12 @@ async function main() {
     await fresh.close();
     // The first window was told nothing: what it says follows the bb it runs on, which may itself be outside the tested range.
     const realVersion = (await api("/system/version")).currentVersion;
-    const testedMinor = /tested on bb (\d+\.\d+)/.exec(asides["bb:0.51.2"] ?? "")?.[1] ?? null;
+    const testedMinor = /tested on bb (\d+\.\d+)/.exec(asides[newerAside] ?? "")?.[1] ?? null;
     const realOutside = testedMinor !== null && realVersion.split(".").slice(0, 2).join(".") !== testedMinor;
     const firstAsides = JSON.parse(await page.eval(`JSON.stringify([...document.querySelectorAll("[data-cow-aside]")].map((el) => el.dataset.cowAside))`));
     check(
       "the first window, not told otherwise, has no aside for the other window's version, and one for bb's own only when that is outside the tested range",
-      testedMinor !== null && !firstAsides.includes("bb:0.51.2") && firstAsides.includes(`bb:${realVersion}`) === realOutside,
+      testedMinor !== null && !firstAsides.includes(newerAside) && firstAsides.includes(`bb:${realVersion}`) === realOutside,
       `bb ${realVersion}, tested on ${testedMinor}: ${JSON.stringify(firstAsides)}`,
     );
     await signer.must("main_choose", { projectId: PROJECT_OF.main, threadId: ids.main });
