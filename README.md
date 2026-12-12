@@ -1194,11 +1194,11 @@ signed, method by method" in [docs/reference.md](docs/reference.md).
 
 ## Limits, and what cow rests on
 
-**Tested on one combination.** cow's browser checks for 0.2.37 ran on
-bb 0.52.0 on macOS with Chrome and the Claude Code provider. cow builds
-against Plugin SDK 0.6.132. The tested bb supplies SDK 0.6.255.
-The manifest accepts bb from 0.49 and the SDK from 0.6.132. On a bb of
-another major or minor version the page says so once.
+**Tested on one combination.** bb 0.52.0 on macOS with the Claude Code
+provider and the page in Chrome. cow builds against Plugin SDK 0.6.132.
+The tested bb supplies SDK 0.6.255. The manifest allows bb versions
+from 0.49 (accepted but not tested) and SDK versions from 0.6.132.
+On a bb of another major or minor version the page says so once.
 
 **It reads bb the way the tested bb behaves.** A thread's state is worked out from
 bb's thread list and event log. Detecting a permission bb refused without
