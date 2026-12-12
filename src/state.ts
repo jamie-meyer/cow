@@ -208,6 +208,14 @@ export interface Derived {
   unseen?: { seq: number };
   /** Set when it is offered to take another thread's place, took one (or stopped part-way), or had its own taken: see place/place.ts. */
   place?: PlaceMark;
+  /**
+   * Set when a reply addressed to the person is unread, yet something the
+   * line shows first outranks it: an ask, a request of bb's, a decision made
+   * outside cow, a refusal or a brief. Where that reply is in the event log.
+   * A fact only: it changes nothing the line shows, nor the queue, nor what
+   * "seen" records.
+   */
+  replyHeld?: { seq: number };
 }
 
 const BUSY = new Set(["active", "starting", "stopping", "pending"]);
@@ -321,13 +329,29 @@ export function derive(
   // Kept until it starts a new turn; a turn in progress is one.
   const kept = keep && keepHolds(keep, activity?.startedAt) && !isBusy(thread) ? keep : null;
   const derived = deriveLine(thread, activity, now, park, archivedWhy, dismissedThroughSeq, attention, asks, raised?.brief ?? null, messaged, outside, holding, kept);
+  const held = heldReply(thread, activity, now, attention, derived);
   return {
     ...derived,
+    ...(held ? { replyHeld: held } : {}),
     ...(outside.length > 0 ? { outside } : {}),
     ...(asks.length > 0 ? { asks } : {}),
     ...(messaged.length > 0 ? { asksMessaged: messaged } : {}),
     ...(raised?.brief ? { brief: raised.brief } : {}),
   };
+}
+
+/**
+ * The reply addressed to the person that the line does not show because
+ * something outranks it, by the same rule as a reply that does: see
+ * `unreadReply`. Null when the line shows its reply, waits on no one, is set
+ * aside, archived, failed, waiting on someone else, or runs.
+ */
+function heldReply(thread: ThreadFacts, activity: Activity | undefined, now: number, attention: Attention | null | undefined, derived: Derived): { seq: number } | null {
+  if (derived.reply || derived.wait || !derived.waitingOnYou || thread.archivedAt !== null || setAside(derived.state) || derived.state === "failed") return null;
+  const ours = attention != null && (thread.parentThreadId !== null || attention.main === true);
+  if (!ours || isBusy(thread) || isSettling(thread, activity, now)) return null;
+  const reply = unreadReply(activity?.replies, false, attention.seenSeq);
+  return reply ? { seq: reply.seq } : null;
 }
 
 function deriveLine(
