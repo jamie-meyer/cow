@@ -24,7 +24,7 @@ import type { MainState, rpcContract } from "../server.ts";
 import { type BriefSheetControl, useBriefSheet } from "./BriefSheet.tsx";
 import { TextPrompt } from "./prompts.tsx";
 import { type QueueModel, type QueueView, pageNotices, queueModel, type Save } from "./queue.ts";
-import { type ViewCursor, VIEW_NAME, VIEW_SAYS, activeEntry, addSave, readSaves, removeSave, saveOf, savesKey, tabTarget, threadOfEntry, writeSaves } from "./queue-page.ts";
+import { type ViewCursor, VIEW_NAME, VIEW_SAYS, activeEntry, addSave, readSaves, removeSave, saveOf, savesKey, staleEntry, tabTarget, threadOfEntry, writeSaves } from "./queue-page.ts";
 import { EntryWhy, ExploreRow, QueueTabs } from "./QueueViews.tsx";
 import { type BriefMark, disputeCount, failedText } from "./briefs/review.ts";
 import { useCapSheet } from "./caps/CapSheet.tsx";
@@ -1684,10 +1684,13 @@ function OverviewScreen({
   // leaves the page, it lands on the line that took its place: the next one
   // down. The verbs that move a line say where the cursor goes themselves.
   const [cursor, setCursorRaw] = useState<string | null>(null);
+  // A notice or a save Tab went to in a narrower view. Any selection of a row lets it go, even of the row already selected.
+  const [viewCursor, setViewCursor] = useState<ViewCursor | null>(null);
   /** Put the cursor on a row, unfolding whatever hides it. */
   const setCursor = useCallback(
     (id: string | null) => {
       if (id !== null) setFolded((current) => unfoldAround(overview, current, id));
+      setViewCursor(null);
       setCursorRaw(id);
     },
     [overview],
@@ -1697,6 +1700,7 @@ function OverviewScreen({
   const following = useRef<{ id: string; away?: Section | "tree" } | null>(null);
   const follow = useCallback((id: string, away?: Section | "tree") => {
     following.current = { id, away };
+    setViewCursor(null);
     setCursorRaw(id);
   }, []);
   useEffect(() => {
@@ -1779,8 +1783,6 @@ function OverviewScreen({
   const [message, setMessage] = useState("");
   // The queue's views at the side: All, as it always was, until a key or a click shows another.
   const [queueView, setQueueView] = useState<QueueView>("all");
-  // A notice or a save Tab went to in a narrower view: held while the tree's cursor stays put.
-  const [viewCursor, setViewCursor] = useState<ViewCursor | null>(null);
   // Threads saved for later, kept in this browser for this project. Saving changes nothing about the thread.
   const savesProject = main.thread.projectId || "none";
   const [savesState, setSavesState] = useState(() => ({ project: savesProject, ...readSaves(storageOf(), savesProject) }));
@@ -2624,7 +2626,8 @@ function OverviewScreen({
     savesState.saves,
   );
   const canCursor = (id: string) => titles.has(id);
-  const activeKey = activeEntry(queue, queueView, selected, viewCursor);
+  // A stale notice or save is current no more, and nothing behind it becomes current in its place.
+  const activeKey = staleEntry(queue, queueView, selected, viewCursor) ? null : activeEntry(queue, queueView, selected, viewCursor);
   // Where Tab was last in this view: when that entry is resolved, Tab goes to the one that took its place.
   const lastEntry = useRef<{ key: string; model: QueueModel } | null>(null);
   useEffect(() => {
@@ -2661,7 +2664,8 @@ function OverviewScreen({
   /** Tab in a narrower view: its next entry, a line's moving the tree's cursor to it. Nothing opens, nothing is marked. */
   const tabInView = (by: 1 | -1) => {
     const target = tabTarget(queue, queueView, activeKey, by, lastEntry.current, canCursor);
-    if (target === null) return setMessage(queueView === "explore" ? "nothing saved: S saves the selected thread here" : `nothing in ${VIEW_NAME[queueView]} · 0 shows All`);
+    // An empty view says so in its own list, which stays true as entries arrive.
+    if (target === null) return setMessage("");
     lastEntry.current = { key: target.key, model: queue };
     if (target.threadId !== null) {
       setViewCursor(null);
@@ -2671,6 +2675,8 @@ function OverviewScreen({
   };
   /** The entry Tab went to that is not a thread's line: what Enter (`open`) or Space (`seen`) does with it, or null to leave the key as it always is. */
   const entryKey = (kind: "open" | "seen"): (() => void) | null => {
+    // The notice or save Tab went to is gone, or the tree's cursor moved under it by itself: no key falls through to the line behind it.
+    if (staleEntry(queue, queueView, selected, viewCursor)) return () => setMessage("that entry is no longer listed: Tab goes to the next one, or select a line");
     if (queueView === "all" || activeKey === null || threadOfEntry(queue, activeKey, canCursor) !== null) return null;
     const save = queue.explore.find((item) => item.key === activeKey);
     if (save) {

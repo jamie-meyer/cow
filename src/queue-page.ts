@@ -44,6 +44,17 @@ export function activeEntry(model: QueueModel, view: QueueView, selected: string
   return keys.includes(own) ? own : null;
 }
 
+/**
+ * Whether the notice or save Tab went to has gone stale: it is no longer
+ * listed in the view, or the tree's cursor moved without the person
+ * selecting anything. Enter and Space then act on nothing, rather than on
+ * the line that was behind it. Any selection of a row clears the cursor.
+ */
+export function staleEntry(model: QueueModel, view: QueueView, selected: string | null, cursor: ViewCursor | null): boolean {
+  if (view === "all" || cursor === null) return false;
+  return cursor.anchor !== selected || !viewKeys(model, view).includes(cursor.key);
+}
+
 /** Where Tab goes in a view, and what the tree's cursor follows. */
 export interface TabTarget {
   key: string;
