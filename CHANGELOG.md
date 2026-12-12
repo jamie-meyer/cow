@@ -4,6 +4,18 @@ What changed for someone who uses cow. Versions are tags in this repository:
 `v0.2.1` is the commit `bb plugin install` gives you for a range that allows
 0.2.1.
 
+## 0.2.37
+
+The page still opens on **All**. Press `0` to return to the complete queue from any view.
+
+- **Decide** (`D`) brings choices, blocked work and unfamiliar items together. A thread with both a question and a reply stays here until its last question is settled.
+- **Review** (`R`) collects replies and acknowledgements. Switching views leaves unread items alone.
+- **Explore** (`E`) holds threads you save with `S` and a reason. Saving a thread leaves its decisions and replies in place.
+
+Use Tab and Shift+Tab to move through a view, including notices. If a selected item disappears during a refresh, cow waits for a new selection before acting on another row.
+
+The overview now shows the installed page’s version at the right end of the usage line, above the keyboard hints.
+
 ## 0.2.36
 
 cow on bb 0.52: refused commands are seen again, a write that waits on you
