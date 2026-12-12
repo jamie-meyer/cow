@@ -220,6 +220,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { connect, newContextTab, newTab, sleep } from "./cdp.mjs";
+import { glidesWell, judgeGlide } from "./glide.mjs";
 import { COPY_ID, createSigner, guardPlugin } from "./sign.mjs";
 
 const run = promisify(execFile);
@@ -7100,10 +7101,15 @@ async function main() {
       const callers = [...new Set(movers.writes.map((write) => write[2]))].slice(0, 3);
       console.log(`  note: holding j, list ${movers.height}px high, reduced motion ${movers.reduced}; scrollTop writes (ms:value) ${movers.writes.map((write) => `${ms(write[0])}:${write[1]}`).join(" ")} by ${callers.join(" ; ") || "nothing"} | scroll events ${movers.scrolls.map((scroll) => `${ms(scroll[0])}:${Math.round(scroll[1] * 10) / 10}`).join(" ")}`);
     }
+    // How it moved is judged from the list's scroll events, one in each frame the view moved, with its own time
+    // (see scripts/glide.mjs): the samples above are read a task after their frame, so one late sample and one
+    // early make an even glide look like a line in one frame and then none. Same limits as before.
+    const glidePoints = movers.scrolls.length >= 2 ? movers.scrolls : listTimed.map((sample) => [sample[0], sample[1][0]]);
+    const glide = judgeGlide(glidePoints, { start: listFrames[0]?.[0] ?? 0, frameMs: listMoves.frameMs ?? 1000 / 60 });
     check(
       "and the view follows it on many frames, never faster than the cursor goes, nor a line at once",
-      listRoom > 100 && listMoves.range > 100 && (!smooth || (listMoves.perMs !== null && listMoves.perMs < 0.6 && listMoves.largest < Math.max(12, 0.6 * listMoves.frameMs) && listMoves.moved >= Math.max(8, during * 0.7))),
-      JSON.stringify({ ...listMoves, room: listRoom, during, judged: smooth }),
+      listRoom > 100 && listMoves.range > 100 && (!smooth || glidesWell(glide, listMoves.frameMs ?? 1000 / 60)),
+      JSON.stringify({ ...glide, from: movers.scrolls.length >= 2 ? "scroll events" : "frames", sampled: listMoves, room: listRoom, judged: smooth }),
     );
     await page.resize(1440, 900);
   });
