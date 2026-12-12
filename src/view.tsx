@@ -24,7 +24,7 @@ import type { MainState, rpcContract } from "../server.ts";
 import { type BriefSheetControl, useBriefSheet } from "./BriefSheet.tsx";
 import { TextPrompt } from "./prompts.tsx";
 import { type QueueModel, type QueueView, pageNotices, queueModel, type Save } from "./queue.ts";
-import { type ViewCursor, VIEW_NAME, VIEW_SAYS, activeEntry, addSave, actsOnRow, entryTarget, type EntryTarget, readSaves, removeSave, rowReachable, rowRefusal, saveOf, savesKey, staleEntry, tabTarget, writeSaves } from "./queue-page.ts";
+import { type ViewCursor, VIEW_NAME, VIEW_SAYS, activeEntry, addSave, actsOnRow, entryTarget, type EntryTarget, readSaves, removeSave, rowReachable, rowRefusal, saveHighlighted, saveOf, savesKey, staleEntry, tabTarget, writeSaves } from "./queue-page.ts";
 import { EntryWhy, ExploreRow, QueueTabs } from "./QueueViews.tsx";
 import { type BriefMark, disputeCount, failedText } from "./briefs/review.ts";
 import { useCapSheet } from "./caps/CapSheet.tsx";
@@ -2327,8 +2327,10 @@ function OverviewScreen({
     if (sheet.threadId !== null && sheet.onCommand(command)) return;
     if (moveInList({ order, cursor: selected, setCursor }, command)) return;
     // In a narrower view, a command on the selected row reaches only the entry selected there: never a row behind it.
+    // A save highlighted in Explore, however it came to be, asks nothing: Space marks nothing read.
+    if (command.kind === "seen" && savedShown) return setMessage("a save asks nothing of you: S takes it off");
     const target = entryTarget(queue, queueView, selected, viewCursor);
-    if (actsOnRow(command) && (!rowReachable(target) || (target.kind === "save" && command.kind === "seen"))) return entryCommand(target, command);
+    if (actsOnRow(command) && !rowReachable(target)) return entryCommand(target, command);
     switch (command.kind) {
       case "recheck":
         // On a line, c shows the capabilities its thread holds; inside a brief it runs the check again.
@@ -2651,6 +2653,7 @@ function OverviewScreen({
   // What a command on the selected row would reach: the footer offers a row's verbs only when it reaches one.
   const rowTarget = entryTarget(queue, queueView, selected, viewCursor);
   const rowBlocked = !rowReachable(rowTarget);
+  const savedShown = saveHighlighted(queue, queueView, selected, viewCursor);
   const decideKeys = new Set(queue.decide.map((item) => item.key));
   const viewNoticeKeys = new Set(queueView === "all" || queueView === "explore" ? [] : queue[queueView].filter((item) => item.notice !== null).map((item) => item.key));
   /** Whether a notice is drawn in the view showing: every one in All, its own in Decide and Review, none in Explore. */
@@ -3448,7 +3451,7 @@ function OverviewScreen({
                       (["answer", "brief", "park", "resume", "stop", "archive"] as const).filter((verb) => !(capabilityFirst && verb === "answer")).map(verbButton)
                     )}
                     {selectedLine && !selectedTodo && selectedLine !== main && selectedLine.run === undefined ? verbButton("keep") : null}
-                    {selectedLine?.derived.reply || selectedLine?.derived.unseen ? (
+                    {(selectedLine?.derived.reply || selectedLine?.derived.unseen) && !savedShown ? (
                       <Verb keys="␣" label="seen" name="seen" onRun={() => verbs.markSeen(selectedLine, true)} />
                     ) : null}
                     {selectedLine && !selectedTodo && selectedLine.run === undefined && selectedLine.thread.archivedAt === null && selectedLine.derived.state !== "parked" && selectedLine.derived.state !== "kept" ? (

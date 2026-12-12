@@ -106,6 +106,17 @@ export function actsOnRow(command: Command): boolean {
   }
 }
 
+/**
+ * Whether a saved reference is what Explore highlights: selected there by
+ * Tab or a click, or the save of the thread the tree's cursor is on when
+ * Explore is shown. Space then marks nothing read and acknowledges nothing,
+ * and no Seen is offered: a save asks nothing of the person.
+ */
+export function saveHighlighted(model: QueueModel, view: QueueView, selected: string | null, cursor: ViewCursor | null): boolean {
+  if (view !== "explore" || entryTarget(model, view, selected, cursor).kind === "stale") return false;
+  return activeEntry(model, view, selected, cursor)?.startsWith("save:") ?? false;
+}
+
 /** Whether a command on the selected row may reach the tree's selected row. */
 export const rowReachable = (target: EntryTarget): boolean => target.kind === "tree" || target.kind === "line" || (target.kind === "save" && target.threadId !== null);
 
