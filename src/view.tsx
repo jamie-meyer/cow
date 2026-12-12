@@ -22,6 +22,10 @@ import {
 import type { PluginNavPanelProps } from "@get-bb/plugin-sdk/app";
 import type { MainState, rpcContract } from "../server.ts";
 import { type BriefSheetControl, useBriefSheet } from "./BriefSheet.tsx";
+import { TextPrompt } from "./prompts.tsx";
+import { type QueueModel, type QueueView, pageNotices, queueModel, type Save } from "./queue.ts";
+import { type ViewCursor, VIEW_NAME, VIEW_SAYS, activeEntry, addSave, actsOnRow, entryTarget, type EntryTarget, readSaves, removeSave, rowReachable, rowRefusal, saveHighlighted, saveOf, savesKey, staleEntry, tabTarget, writeSaves } from "./queue-page.ts";
+import { EntryWhy, ExploreRow, QueueTabs } from "./QueueViews.tsx";
 import { type BriefMark, disputeCount, failedText } from "./briefs/review.ts";
 import { useCapSheet } from "./caps/CapSheet.tsx";
 import { type StepsOrigin, useCapSteps } from "./caps/CapSteps.tsx";
@@ -149,6 +153,15 @@ const PICKER_LIMIT = 300;
 const ALLOWED_SHOWN_MS = 10 * 60_000;
 /** Where a window keeps which groups are folded. */
 const FOLDS_KEY = "cow:folds";
+
+/** This browser's local storage, or null where there is none. */
+function storageOf(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 /** Whether the page is open: the "choose Main" command is offered only then. */
 export const pageSignal = {
@@ -975,6 +988,25 @@ function TodoLine({ row, current, onSelect }: { row: TodoRow; current: boolean; 
   );
 }
 
+/** Where each source of notices marks its own element, so that a notice is found as its component draws it. */
+const NOTICE_ATTR: Record<string, string> = {
+  usage: "data-cow-limit-notice",
+  watch: "data-cow-watch-notice",
+  workspace: "data-cow-workspace-notice",
+  held: "data-cow-held-notice",
+  trace: "data-cow-notice",
+  key: "data-cow-key-waiting",
+  capability: "data-cow-notice",
+};
+
+/** A notice's element in the queue, by its key in the queue's views. */
+function noticeElement(root: HTMLElement, key: string): HTMLElement | null {
+  const [, source = "", ...rest] = key.split(":");
+  const attr = Object.hasOwn(NOTICE_ATTR, source) ? NOTICE_ATTR[source] : null;
+  if (attr === null) return null;
+  return root.querySelector<HTMLElement>(`.cow-notices [${attr}="${CSS.escape(rest.join(":"))}"]`);
+}
+
 /** What a queue entry says: the question, the failure, or why parked work is back. */
 function queueText(line: Line, now: number): string {
   const park = line.derived.park;
@@ -1048,7 +1080,13 @@ function Help({ onClose }: { onClose: () => void }) {
             what it is doing or waiting on, and what moves it next.
           </p>
           <p>
-            <b>The queue</b> at the side holds only what waits on you, oldest first. <b>Parked</b> is work you set aside; it comes
+            <b>The queue</b> at the side holds only what waits on you, oldest first: asks, questions, permission requests,
+            refused permissions, failures, briefs with disputes, replies addressed to you, parked work that came back, reminders
+            of work waiting on someone else, what an agent took out of this queue, new capabilities and decisions made outside
+            cow, usage near a limit or a budget, a worker over its cap or caught by a stuck check. Its controls show it whole
+            (<kbd>0</kbd> All, where the page starts) or in views: <kbd>D</kbd> Decide, what waits on a choice of yours, with
+            why and the key that deals with it; <kbd>R</kbd> Review, what is only to read or acknowledge; <kbd>E</kbd> Explore,
+            threads you saved with <kbd>S</kbd> and a reason. In a view, <kbd>Tab</kbd> goes through its entries only. <b>Parked</b> is work you set aside; it comes
             back by itself. <b>To settle</b> is what finished and is not archived: each waits for one decision of yours, archive,
             park, keep or carry on, and none is hidden by age. <b>Kept</b> is what you keep around on purpose; it asks for
             nothing. <b>Archived</b> is what was archived in the last 2 days. <b>Automations</b>, folded, has one row per bb
@@ -1653,10 +1691,13 @@ function OverviewScreen({
   // leaves the page, it lands on the line that took its place: the next one
   // down. The verbs that move a line say where the cursor goes themselves.
   const [cursor, setCursorRaw] = useState<string | null>(null);
+  // A notice or a save Tab went to in a narrower view. Any selection of a row lets it go, even of the row already selected.
+  const [viewCursor, setViewCursor] = useState<ViewCursor | null>(null);
   /** Put the cursor on a row, unfolding whatever hides it. */
   const setCursor = useCallback(
     (id: string | null) => {
       if (id !== null) setFolded((current) => unfoldAround(overview, current, id));
+      setViewCursor(null);
       setCursorRaw(id);
     },
     [overview],
@@ -1666,6 +1707,7 @@ function OverviewScreen({
   const following = useRef<{ id: string; away?: Section | "tree" } | null>(null);
   const follow = useCallback((id: string, away?: Section | "tree") => {
     following.current = { id, away };
+    setViewCursor(null);
     setCursorRaw(id);
   }, []);
   useEffect(() => {
@@ -1746,6 +1788,31 @@ function OverviewScreen({
   const [ledgerBy, setLedgerBy] = useState<LedgerBy>("all");
   const ledger = useLedger();
   const [message, setMessage] = useState("");
+  // The queue's views at the side: All, as it always was, until a key or a click shows another.
+  const [queueView, setQueueView] = useState<QueueView>("all");
+  // Threads saved for later, kept in this browser for this project. Saving changes nothing about the thread.
+  const savesProject = main.thread.projectId || "none";
+  const [savesState, setSavesState] = useState(() => ({ project: savesProject, ...readSaves(storageOf(), savesProject) }));
+  if (savesState.project !== savesProject) setSavesState({ project: savesProject, ...readSaves(storageOf(), savesProject) });
+  useEffect(() => {
+    // Another window of this browser saved or took a save off.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === savesKey(savesProject)) setSavesState({ project: savesProject, ...readSaves(storageOf(), savesProject) });
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [savesProject]);
+  const [saving, setSaving] = useState<{ threadId: string; text: string; error?: string } | null>(null);
+  const saveRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (saving !== null) saveRef.current?.focus();
+  }, [saving !== null]);
+  /** Remembered when a save is taken off, so that S on it again offers the same reason. */
+  const lastReason = useRef(new Map<string, string>());
+  const storeSaves = (next: Save[]) => {
+    const error = writeSaves(storageOf(), savesProject, next);
+    setSavesState({ project: savesProject, saves: next, error });
+  };
   // The usage line and the usage notices: read from cow's server, which checks on a timer.
   const limits = useLimits(signer);
   // Caps and stuck checks on workers: marks and notices, read from cow's server. Shown only.
@@ -2266,6 +2333,11 @@ function OverviewScreen({
     // An open brief covers the page, and the keys are its own.
     if (sheet.threadId !== null && sheet.onCommand(command)) return;
     if (moveInList({ order, cursor: selected, setCursor }, command)) return;
+    // In a narrower view, a command on the selected row reaches only the entry selected there: never a row behind it.
+    // A save highlighted in Explore, however it came to be, asks nothing: Space marks nothing read.
+    if (command.kind === "seen" && savedShown) return setMessage("a save asks nothing of you: S takes it off");
+    const target = entryTarget(queue, queueView, selected, viewCursor);
+    if (actsOnRow(command) && !rowReachable(target)) return entryCommand(target, command);
     switch (command.kind) {
       case "recheck":
         // On a line, c shows the capabilities its thread holds; inside a brief it runs the check again.
@@ -2285,10 +2357,15 @@ function OverviewScreen({
       case "chat-end":
         if (pane !== null) scrollChat(() => "end");
         return;
-      case "open":
+      case "open": {
         if (selectedAutomation) return openAutomation(selectedAutomation);
         // What is not started has no chat of its own; its thread's is the nearest thing.
         return openChat(selectedTodo ? selectedTodo.ownerId : selected);
+      }
+      case "view":
+        return showView(command.view);
+      case "save":
+        return saveCommand();
       case "main-chat":
         return openChat(main.thread.id);
       case "back": {
@@ -2302,6 +2379,8 @@ function OverviewScreen({
           return setMessage(`back to ${previous === main.thread.id ? "Main" : `“${titles.get(previous) ?? threads.find((thread) => thread.id === previous)?.title ?? previous}”`}${paneBack.length > 1 ? " · Esc goes back again" : " · Esc closes the chat"}`);
         }
         if (pane !== null) closePane();
+        // With nothing else to close, Esc puts the whole queue back.
+        else if (queueView !== "all") showView("all");
         else setMessage("");
         return;
       }
@@ -2312,6 +2391,8 @@ function OverviewScreen({
       case "filter":
         return startFilter();
       case "ask": {
+        // In Decide, Review or Explore, Tab goes through that view's entries only.
+        if (queueView !== "all") return tabInView(command.by);
         const count = overview.queue.length;
         const at = overview.queue.findIndex((line) => line.thread.id === selected);
         if (at < 0) return toAsk(command.by > 0 ? 0 : count - 1);
@@ -2325,11 +2406,12 @@ function OverviewScreen({
         else if (move.kind === "cursor") setCursor(move.id);
         return;
       }
-      case "seen":
+      case "seen": {
         if (selectedTodo) return setMessage("that is work not started, not a reply");
         // A decision made outside cow is acknowledged first: it is the newer thing to know.
         if (selectedLine?.derived.outside) return acknowledgeOutside(selectedLine);
         return selectedLine ? verbs.markSeen(selectedLine, true) : undefined;
+      }
       case "project":
         if (selectedTodo) return setMessage("that is work not started, not a thread");
         return selectedLine ? verbs.toggleProject(selectedLine) : undefined;
@@ -2442,6 +2524,12 @@ function OverviewScreen({
               moreKey(key);
               return true;
             }
+        : saving !== null
+          ? () => {
+              // The reason for a save is being typed: focus goes back to it.
+              saveRef.current?.focus();
+              return true;
+            }
         : sayTo !== null
           ? () => {
               // Focus was taken from the say input: give it back.
@@ -2545,6 +2633,126 @@ function OverviewScreen({
   const heldNotices = workspaces.held;
   const notices = capNotices.length + traceNotices.length + keyRequests.length + workspaceNotices.length + heldNotices.length + limits.notices.length + watch.notices.length;
   const waiting = overview.queue.length + notices;
+  // The queue's views, from the very lists drawn below, in the order they are drawn.
+  const queue: QueueModel = queueModel(
+    overview,
+    pageNotices({ usage: limits.notices, watch: watch.notices, workspace: workspaceNotices, held: heldNotices, trace: traceNotices, key: keyRequests, capability: capNotices }),
+    savesState.saves,
+  );
+  const canCursor = (id: string) => titles.has(id);
+  // A stale notice or save is current no more, and nothing behind it becomes current in its place.
+  const activeKey = staleEntry(queue, queueView, selected, viewCursor) ? null : activeEntry(queue, queueView, selected, viewCursor);
+  // Where Tab was last in this view: when that entry is resolved, Tab goes to the one that took its place.
+  const lastEntry = useRef<{ key: string; model: QueueModel } | null>(null);
+  useEffect(() => {
+    if (activeKey !== null) lastEntry.current = { key: activeKey, model: queue };
+  });
+  // A notice is drawn by its own component, as in All: the one Tab went to is marked current on it, and followed.
+  const followedKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    for (const element of root.querySelectorAll(".cow-notices .cow-cur")) {
+      element.classList.remove("cow-cur");
+      element.removeAttribute("aria-current");
+    }
+    const element = queueView !== "all" && activeKey?.startsWith("notice:") ? noticeElement(root, activeKey) : null;
+    element?.classList.add("cow-cur");
+    element?.setAttribute("aria-current", "true");
+    if (activeKey !== followedKey.current) {
+      followedKey.current = activeKey;
+      if (queueView !== "all") followInto(root.querySelector(".cow-side .cow-cur"));
+    }
+  });
+  // What a command on the selected row would reach: the footer offers a row's verbs only when it reaches one.
+  const rowTarget = entryTarget(queue, queueView, selected, viewCursor);
+  const rowBlocked = !rowReachable(rowTarget);
+  const savedShown = saveHighlighted(queue, queueView, selected, viewCursor);
+  const decideKeys = new Set(queue.decide.map((item) => item.key));
+  const viewNoticeKeys = new Set(queueView === "all" || queueView === "explore" ? [] : queue[queueView].filter((item) => item.notice !== null).map((item) => item.key));
+  /** Whether a notice is drawn in the view showing: every one in All, its own in Decide and Review, none in Explore. */
+  const noticeShown = (source: string, id: string) => queueView === "all" || viewNoticeKeys.has(`notice:${source}:${id}`);
+  const shownNotices = queueView === "all" ? notices : viewNoticeKeys.size;
+  const showView = (view: QueueView) => {
+    setQueueView(view);
+    setViewCursor(null);
+    lastEntry.current = null;
+    setMessage(view === "all" ? "" : `${VIEW_NAME[view]}: ${VIEW_SAYS[view]} · Tab goes through it · 0 shows All`);
+  };
+  /** Select an entry of the view showing, by its identity, with the tree's cursor on its thread when it has one listed. */
+  const selectEntry = (key: string, threadId: string | null) => {
+    if (threadId !== null) setCursor(threadId);
+    setViewCursor({ key, anchor: threadId ?? selected });
+  };
+  /** Tab in a narrower view: its next entry, a line's moving the tree's cursor to it. Nothing opens, nothing is marked. */
+  const tabInView = (by: 1 | -1) => {
+    const target = tabTarget(queue, queueView, activeKey, by, lastEntry.current, canCursor);
+    // An empty view says so in its own list, which stays true as entries arrive.
+    if (target === null) return setMessage("");
+    lastEntry.current = { key: target.key, model: queue };
+    selectEntry(target.key, target.threadId);
+    setMessage("");
+  };
+  /**
+   * A command aimed at the selected row while a narrower view's entry is
+   * selected that is not a reachable row: a notice's own Enter and Space, a
+   * save's Enter and S; anything else is refused and says how to get back.
+   */
+  const entryCommand = (target: EntryTarget, command: Command) => {
+    if (target.kind === "notice") {
+      const { notice } = target;
+      if (command.kind === "seen") {
+        if (notice.source === "usage") return ackLimit(notice.id);
+        if (notice.source === "watch") return ackWatch(notice.id);
+        return setMessage("Enter opens where it is acknowledged or decided");
+      }
+      if (command.kind === "open") {
+        if (notice.source === "usage") return setMessage("a usage notice: Space acknowledges it");
+        if (notice.source === "watch" && notice.threadId !== null) return openChat(notice.threadId);
+        const root = rootRef.current;
+        const element = root ? noticeElement(root, target.key) : null;
+        if (element) element.click();
+        return;
+      }
+    }
+    if (target.kind === "save") {
+      const id = target.save.link.kind === "thread" ? target.save.link.threadId : null;
+      if (command.kind === "save") return takeOffSave(target.save);
+      if (command.kind === "seen") return setMessage("a save asks nothing of you: S takes it off");
+      if (command.kind === "open") return id !== null && threads.some((thread) => thread.id === id) ? openChat(id) : setMessage("its thread is no longer there · S takes the save off");
+    }
+    setMessage(rowRefusal(target));
+  };
+  /** S: save the selected thread for later, or in Explore the save Tab went to; on a saved thread, take its save off. */
+  const saveCommand = () => {
+    const saves = savesState.saves;
+    const onSave = queueView === "explore" ? queue.explore.find((item) => item.key === activeKey) : undefined;
+    const threadId = onSave?.save.link.kind === "thread" ? onSave.save.link.threadId : selectedTodo ? null : (selectedLine?.thread.id ?? selectedOutside?.thread.id ?? null);
+    if (threadId === null) return setMessage("S saves a thread for later: select a thread's line first");
+    const existing = saveOf(saves, threadId);
+    if (existing) return takeOffSave(existing);
+    setSaving({ threadId, text: lastReason.current.get(threadId) ?? "" });
+    setMessage("");
+  };
+  const takeOffSave = (save: Save) => {
+    const threadId = save.link.kind === "thread" ? save.link.threadId : "";
+    lastReason.current.set(threadId, save.reason);
+    storeSaves(removeSave(savesState.saves, save.id));
+    setMessage(`taken off Explore: “${titles.get(threadId) ?? threads.find((thread) => thread.id === threadId)?.title ?? "a thread"}” · S on it saves it again`);
+  };
+  const submitSave = () => {
+    if (saving === null) return;
+    const made = addSave(savesState.saves, saving.threadId, saving.text, Date.now());
+    if (made.error !== null) return setSaving({ ...saving, error: made.error });
+    storeSaves(made.saves);
+    setSaving(null);
+    focusOverview();
+    setMessage("saved for later · E shows Explore");
+  };
+  const endSave = () => {
+    setSaving(null);
+    focusOverview();
+  };
   const row = (line: Line, flat: boolean, settle = false) => {
     // While filtering every group is drawn unfolded: what matches inside it is showing.
     const fold = flat || line.members === 0 ? null : !found && folded.has(line.thread.id) ? "folded" : "open";
@@ -2593,6 +2801,8 @@ function OverviewScreen({
             ? reader.mode
             : sayTo !== null
             ? "say"
+            : saving !== null
+            ? "save"
             : help
               ? "help"
               : ledgerOpen
@@ -2840,24 +3050,30 @@ function OverviewScreen({
               <h2>
                 Waiting on you <b>{waiting}</b>
               </h2>
-              <p className="cow-sub">
-                Asks, questions, permission requests, refused permissions, failures, briefs with disputes,
-                replies addressed to you, parked work that came back, reminders of work waiting on someone else, what an agent took out of this queue, new capabilities and decisions made outside cow, usage near a limit or a budget, a worker over its cap or caught by a stuck check, oldest first.
+              <QueueTabs model={queue} view={queueView} onView={showView} />
+              <p className="cow-sub" data-cow-qsays={queueView}>
+                {VIEW_SAYS[queueView]} · <kbd>?</kbd> says more
               </p>
               {watch.errors.length > 0 ? (
                 <p className="cow-warn" data-cow-watch-error="">
                   {watch.errors.join(" · ")}
                 </p>
               ) : null}
-              {notices > 0 ? (
-                <ul className="cow-queue cow-notices" data-cow-notices={notices}>
-                  {limits.notices.map((notice) => (
+              <div className="cow-qpanel" id="cow-qpanel" role="tabpanel" aria-labelledby={`cow-qview-${queueView}`} data-cow-qpanel={queueView}>
+              {queueView === "explore" && savesState.error !== null ? (
+                <p className="cow-warn" data-cow-saves-error="">
+                  {savesState.error}
+                </p>
+              ) : null}
+              {shownNotices > 0 ? (
+                <ul className="cow-queue cow-notices" data-cow-notices={shownNotices}>
+                  {limits.notices.filter((notice) => noticeShown("usage", notice.id)).map((notice) => (
                     <UsageNotice key={notice.id} notice={notice} now={now} onAck={ackLimit} />
                   ))}
-                  {watch.notices.map((notice) => (
+                  {watch.notices.filter((notice) => noticeShown("watch", notice.id)).map((notice) => (
                     <WatchNoticeItem key={notice.id} notice={notice} now={now} onAck={ackWatch} />
                   ))}
-                  {workspaceNotices.map((view) => (
+                  {workspaceNotices.filter((view) => noticeShown("workspace", view.folder)).map((view) => (
                     <li key={view.folder} className="cow-q cow-q-notice" data-cow-workspace-notice={view.folder} data-cow-hint="" onClick={() => reader.open(reviewTarget(workspaces, view))}>
                       <span className="cow-qn">!</span>
                       <span className="cow-gl" />
@@ -2872,7 +3088,7 @@ function OverviewScreen({
                       </div>
                     </li>
                   ))}
-                  {heldNotices.map((entry) => (
+                  {heldNotices.filter((entry) => noticeShown("held", entry.id)).map((entry) => (
                     <li key={`held-${entry.id}`} className="cow-q cow-q-notice" data-cow-held-notice={entry.id} data-cow-hint="" onClick={() => workspaceSheet.show(entry.id)}>
                       <span className="cow-qn">!</span>
                       <span className="cow-gl" />
@@ -2886,7 +3102,7 @@ function OverviewScreen({
                       </div>
                     </li>
                   ))}
-                  {traceNotices.map((notice) => (
+                  {traceNotices.filter((notice) => noticeShown("trace", notice.id)).map((notice) => (
                     <li key={notice.id} className="cow-q cow-q-notice" data-cow-notice={notice.id} data-cow-notice-trace={notice.trace?.action ?? ""} data-cow-hint="" onClick={() => capSheet.show(notice.id)}>
                       <span className="cow-qn">!</span>
                       <span className="cow-gl" />
@@ -2898,7 +3114,7 @@ function OverviewScreen({
                       </div>
                     </li>
                   ))}
-                  {keyRequests.map((request) => (
+                  {keyRequests.filter((request) => noticeShown("key", request.fingerprint)).map((request) => (
                     <li key={request.fingerprint} className="cow-q cow-q-notice" data-cow-key-waiting={request.fingerprint} data-cow-hint="" onClick={() => capSheet.show()}>
                       <span className="cow-qn">{CAP_GLYPH}</span>
                       <span className="cow-gl" />
@@ -2912,7 +3128,7 @@ function OverviewScreen({
                       </div>
                     </li>
                   ))}
-                  {capNotices.map((notice) => (
+                  {capNotices.filter((notice) => noticeShown("capability", notice.id)).map((notice) => (
                     <li key={notice.id} className="cow-q cow-q-notice" data-cow-notice={notice.id} data-cow-notice-capability={notice.capabilityId ?? undefined} data-cow-hint="" onClick={() => capSheet.show()}>
                       <span className="cow-qn">{CAP_GLYPH}</span>
                       <span className="cow-gl" />
@@ -2926,6 +3142,7 @@ function OverviewScreen({
                   ))}
                 </ul>
               ) : null}
+              {queueView === "all" ? (
               <ol className="cow-queue" data-cow-scroll="">
                 {overview.queue.length === 0 ? (
                   <li className="cow-q-empty">{notices === 0 ? "Nothing is waiting on you." : "No thread is waiting on you."}</li>
@@ -2933,12 +3150,15 @@ function OverviewScreen({
                   overview.queue.map((line) => (
                     <li
                       key={line.thread.id}
-                      className={line.thread.id === selected ? "cow-q cow-cur" : "cow-q"}
+                      className={["cow-q", line.thread.id === selected ? "cow-cur" : "", decideKeys.has(`line:${line.thread.id}`) ? "cow-q-decide" : ""].join(" ").trim()}
                       data-cow-queue={line.thread.id}
                       data-cow-hint=""
                       onClick={() => setCursor(line.thread.id)}
                     >
-                      <span className="cow-qn">{line.queueNumber}</span>
+                      <span className="cow-qn">
+                        {line.queueNumber}
+                        {decideKeys.has(`line:${line.thread.id}`) ? <span className="cow-sr"> waits on a decision</span> : null}
+                      </span>
                       <span className="cow-gl">
                         <Glyph state={line.derived.state} />
                       </span>
@@ -2957,6 +3177,95 @@ function OverviewScreen({
                   ))
                 )}
               </ol>
+              ) : queueView === "explore" ? (
+                <ol className="cow-queue" data-cow-scroll="" data-cow-explore="">
+                  {queue.explore.length === 0 ? (
+                    <li className="cow-q-empty">Nothing saved yet. <kbd>S</kbd> on a thread's line saves it here, with your reason.</li>
+                  ) : (
+                    queue.explore.map((item) => {
+                      const threadId = item.save.link.kind === "thread" ? item.save.link.threadId : null;
+                      const known = threadId !== null && threads.some((thread) => thread.id === threadId);
+                      return (
+                        <ExploreRow
+                          key={item.key}
+                          item={item}
+                          title={threadId === null ? null : (titles.get(threadId) ?? threads.find((thread) => thread.id === threadId)?.title ?? null)}
+                          current={activeKey === item.key}
+                          onSelect={() => selectEntry(item.key, threadId !== null && canCursor(threadId) ? threadId : null)}
+                          onOpen={known && threadId !== null ? () => openChat(threadId) : null}
+                          onRemove={() => takeOffSave(item.save)}
+                        />
+                      );
+                    })
+                  )}
+                </ol>
+              ) : (
+                <ol className="cow-queue" data-cow-scroll="" data-cow-view-list={queueView}>
+                  {queue[queueView].length === 0 ? (
+                    <li className="cow-q-empty">
+                      {queueView === "decide" ? "No decision waits on you." : "Nothing to read or acknowledge."}
+                      {queueView === "decide" && queue.review.length > 0 ? <> <kbd>R</kbd> shows what there is to read.</> : null}
+                    </li>
+                  ) : null}
+                  {queue[queueView].map((item, index, items) => {
+                    const line = item.line;
+                    if (line === null) return null;
+                    const id = line.thread.id;
+                    const current = activeKey === item.key;
+                    return (
+                      <Fragment key={item.key}>
+                        {!item.demands && (index === 0 || items[index - 1]!.demands) ? (
+                          <li className="cow-q-apart" data-cow-quiet-head="">
+                            unread outside the queue · asks nothing
+                          </li>
+                        ) : null}
+                        <li
+                          className={["cow-q", current ? "cow-cur" : "", item.view === "decide" ? "cow-q-decide" : "", item.demands ? "" : "cow-q-quiet"].join(" ").trim()}
+                          data-cow-queue={item.demands ? id : undefined}
+                          data-cow-quiet={item.demands ? undefined : id}
+                          data-cow-entry={item.key}
+                          data-cow-hint=""
+                          aria-current={current || undefined}
+                          onClick={() => selectEntry(item.key, id)}
+                        >
+                          <span className="cow-qn">{item.queueNumber ?? ""}</span>
+                          <span className="cow-gl">
+                            <Glyph state={line.derived.state} />
+                          </span>
+                          <div>
+                            <p>{item.demands ? queueText(line, now) : line.derived.unseen ? "an unread reply" : "unread replies under it"}</p>
+                            <small>
+                              {line.thread.title}
+                              {item.demands ? ` · ${formatAge(Math.max(0, now - waitingSince(line.derived)))}` : ""}
+                            </small>
+                            <EntryWhy
+                              item={item}
+                              current={current}
+                              routes={{
+                                chat: () => {
+                                  selectEntry(item.key, id);
+                                  openChat(id);
+                                },
+                                answer: () => run({ kind: "verb", verb: "answer" }),
+                                brief: () => {
+                                  selectEntry(item.key, id);
+                                  sheet.open(id);
+                                },
+                              }}
+                            />
+                            {item.demands && conflictFor(line) ? (
+                              <small className="cow-merge-bad" data-cow-merge-note={id} title={conflictFor(line) ?? undefined}>
+                                {conflictFor(line)}
+                              </small>
+                            ) : null}
+                          </div>
+                        </li>
+                      </Fragment>
+                    );
+                  })}
+                </ol>
+              )}
+              </div>
               {ctxCard ? <ContextCard card={ctxCard} where="side" onOpenFile={openCardFile} onOpenUrl={(url) => navigate.openUrl(url)} /> : null}
               <div className="cow-legend">
                 {LEGEND.map((entry) => (
@@ -3009,7 +3318,25 @@ function OverviewScreen({
 
         <UsageLine data={limits} now={now} />
         <footer className="cow-foot">
-          {sayTo !== null ? (
+          {saving !== null ? (
+            <TextPrompt
+              mode="SAVE"
+              name="save"
+              label={
+                <>
+                  why come back to <b>{titles.get(saving.threadId) ?? threads.find((thread) => thread.id === saving.threadId)?.title ?? "this thread"}</b>
+                </>
+              }
+              placeholder="a reason, kept in Explore"
+              value={saving.text}
+              error={saving.error}
+              go="save"
+              inputRef={saveRef}
+              onChange={(text) => setSaving({ ...saving, text, error: undefined })}
+              onSubmit={submitSave}
+              onCancel={endSave}
+            />
+          ) : sayTo !== null ? (
             <>
               <span className="cow-mode cow-m-prompt">SAY</span>
               <span className="cow-prompt">
@@ -3091,54 +3418,68 @@ function OverviewScreen({
           ) : (
             <>
               <span className={hint ? "cow-mode cow-m-hint" : "cow-mode"}>{hint ? "HINT" : "NORMAL"}</span>
-              <span className="cow-noun">{selectedLine?.thread.title ?? selectedTodo?.item.title ?? selectedOutside?.thread.title ?? selectedAutomation?.automation.name ?? (selected === SETTLE_SECTION ? "To settle" : selected === KEPT_SECTION ? "Kept" : selected === AUTOMATIONS_SECTION ? "Automations" : selected === OUTSIDE_SECTION ? "Outside Main" : "")}</span>
-              <span className="cow-sep">▸</span>
-              <span className="cow-verbs">
-                {/* A request for a capability is decided with a: that comes first. */}
-                {capabilityFirst ? verbButton("answer") : null}
-                <Verb keys="⏎" label="open chat" off={selected === null} onRun={() => openChat(selected)} />
-                <Verb keys="I" label="say to it" off={selected === null} onRun={() => startSay(selected)} />
-                {isSection(selected) ? (
-                  <>
-                    <Verb keys="h" label="fold" name="section-fold" off={sectionFolded(folded, selected)} onRun={() => run({ kind: "fold", key: "h" })} />
-                    <Verb keys="l" label="unfold" name="section-unfold" off={!sectionFolded(folded, selected)} onRun={() => run({ kind: "fold", key: "l" })} />
-                  </>
-                ) : selectedTodo ? (
-                  <>
-                    <Verb keys="x" label="remove" name="todo-remove" onRun={() => verbs.removeTodo(selectedTodo)} />
-                    <Verb keys="K" label="up" off={selectedTodo.number === 1} onRun={() => verbs.moveTodo(selectedTodo, -1)} />
-                    <Verb keys="J" label="down" off={selectedTodo.number === selectedTodo.of} onRun={() => verbs.moveTodo(selectedTodo, 1)} />
-                  </>
-                ) : selectedOutside ? (
-                  <>
-                    <Verb keys="A" label="bring under Main" name="bring" onRun={() => verbs.startBring(selectedOutside)} />
-                    {(() => {
-                      const why = outsideArchiveBlocked(selectedOutside, raised.asks.get(selectedOutside.thread.id)?.length ?? 0);
-                      return <Verb keys="e" label="archive" name="archive" off={why !== null} why={why ?? undefined} onRun={() => verbs.startArchiveOutside(selectedOutside)} />;
-                    })()}
-                  </>
-                ) : selectedAutomation ? (
-                  <>
-                    <Verb keys="l" label={selectedAutomation.runs.length === 0 ? "no runs to show" : "its runs"} off={selectedAutomation.runs.length === 0} onRun={() => run({ kind: "fold", key: "l" })} />
-                    <Verb keys="e" label="delete" name="delete" why="delete this automation: y confirms; its past runs stay, and it cannot be undone" onRun={() => verbs.startDeleteAutomation(selectedAutomation)} />
-                  </>
-                ) : (
-                  (["answer", "brief", "park", "resume", "stop", "archive"] as const).filter((verb) => !(capabilityFirst && verb === "answer")).map(verbButton)
-                )}
-                {selectedLine && !selectedTodo && selectedLine !== main && selectedLine.run === undefined ? verbButton("keep") : null}
-                {selectedLine?.derived.reply || selectedLine?.derived.unseen ? (
-                  <Verb keys="␣" label="seen" name="seen" onRun={() => verbs.markSeen(selectedLine, true)} />
-                ) : null}
-                {selectedLine && !selectedTodo && selectedLine.run === undefined && selectedLine.thread.archivedAt === null && selectedLine.derived.state !== "parked" && selectedLine.derived.state !== "kept" ? (
-                  <Verb keys="w" label={selectedLine.derived.wait ? "clear wait" : "waiting on…"} name="wait" onRun={() => verbs.startWait(selectedLine)} />
-                ) : null}
-                {selectedLine && judgedHere(selectedLine) && lineIsWorker(selectedLine) ? (
-                  <Verb keys="o" label={ledger.outcomes.has(selectedLine.thread.id) ? "change outcome" : "outcome"} name="outcome" why="what the worker came to, for the ledger: L shows it" onRun={() => run({ kind: "outcome" })} />
-                ) : null}
-                {lineRows.length > 0 ? (
-                  <Verb keys="." label="more" name="more" why="what other plugins offer for this thread, run by them" onRun={() => run({ kind: "more" })} />
-                ) : null}
-              </span>
+              {rowBlocked ? (
+                <>
+                  <span className="cow-noun" data-cow-entry-noun={rowTarget.kind}>
+                    {rowTarget.kind === "notice" ? "a notice" : rowTarget.kind === "save" ? "a save" : "nothing selected here"}
+                  </span>
+                  <span className="cow-sep">▸</span>
+                  <span className="cow-verbs" data-cow-row-blocked={rowTarget.kind}>
+                    <span>{rowRefusal(rowTarget)}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="cow-noun">{selectedLine?.thread.title ?? selectedTodo?.item.title ?? selectedOutside?.thread.title ?? selectedAutomation?.automation.name ?? (selected === SETTLE_SECTION ? "To settle" : selected === KEPT_SECTION ? "Kept" : selected === AUTOMATIONS_SECTION ? "Automations" : selected === OUTSIDE_SECTION ? "Outside Main" : "")}</span>
+                  <span className="cow-sep">▸</span>
+                  <span className="cow-verbs">
+                    {/* A request for a capability is decided with a: that comes first. */}
+                    {capabilityFirst ? verbButton("answer") : null}
+                    <Verb keys="⏎" label="open chat" off={selected === null} onRun={() => openChat(selected)} />
+                    <Verb keys="I" label="say to it" off={selected === null} onRun={() => startSay(selected)} />
+                    {isSection(selected) ? (
+                      <>
+                        <Verb keys="h" label="fold" name="section-fold" off={sectionFolded(folded, selected)} onRun={() => run({ kind: "fold", key: "h" })} />
+                        <Verb keys="l" label="unfold" name="section-unfold" off={!sectionFolded(folded, selected)} onRun={() => run({ kind: "fold", key: "l" })} />
+                      </>
+                    ) : selectedTodo ? (
+                      <>
+                        <Verb keys="x" label="remove" name="todo-remove" onRun={() => verbs.removeTodo(selectedTodo)} />
+                        <Verb keys="K" label="up" off={selectedTodo.number === 1} onRun={() => verbs.moveTodo(selectedTodo, -1)} />
+                        <Verb keys="J" label="down" off={selectedTodo.number === selectedTodo.of} onRun={() => verbs.moveTodo(selectedTodo, 1)} />
+                      </>
+                    ) : selectedOutside ? (
+                      <>
+                        <Verb keys="A" label="bring under Main" name="bring" onRun={() => verbs.startBring(selectedOutside)} />
+                        {(() => {
+                          const why = outsideArchiveBlocked(selectedOutside, raised.asks.get(selectedOutside.thread.id)?.length ?? 0);
+                          return <Verb keys="e" label="archive" name="archive" off={why !== null} why={why ?? undefined} onRun={() => verbs.startArchiveOutside(selectedOutside)} />;
+                        })()}
+                      </>
+                    ) : selectedAutomation ? (
+                      <>
+                        <Verb keys="l" label={selectedAutomation.runs.length === 0 ? "no runs to show" : "its runs"} off={selectedAutomation.runs.length === 0} onRun={() => run({ kind: "fold", key: "l" })} />
+                        <Verb keys="e" label="delete" name="delete" why="delete this automation: y confirms; its past runs stay, and it cannot be undone" onRun={() => verbs.startDeleteAutomation(selectedAutomation)} />
+                      </>
+                    ) : (
+                      (["answer", "brief", "park", "resume", "stop", "archive"] as const).filter((verb) => !(capabilityFirst && verb === "answer")).map(verbButton)
+                    )}
+                    {selectedLine && !selectedTodo && selectedLine !== main && selectedLine.run === undefined ? verbButton("keep") : null}
+                    {(selectedLine?.derived.reply || selectedLine?.derived.unseen) && !savedShown ? (
+                      <Verb keys="␣" label="seen" name="seen" onRun={() => verbs.markSeen(selectedLine, true)} />
+                    ) : null}
+                    {selectedLine && !selectedTodo && selectedLine.run === undefined && selectedLine.thread.archivedAt === null && selectedLine.derived.state !== "parked" && selectedLine.derived.state !== "kept" ? (
+                      <Verb keys="w" label={selectedLine.derived.wait ? "clear wait" : "waiting on…"} name="wait" onRun={() => verbs.startWait(selectedLine)} />
+                    ) : null}
+                    {selectedLine && judgedHere(selectedLine) && lineIsWorker(selectedLine) ? (
+                      <Verb keys="o" label={ledger.outcomes.has(selectedLine.thread.id) ? "change outcome" : "outcome"} name="outcome" why="what the worker came to, for the ledger: L shows it" onRun={() => run({ kind: "outcome" })} />
+                    ) : null}
+                    {lineRows.length > 0 ? (
+                      <Verb keys="." label="more" name="more" why="what other plugins offer for this thread, run by them" onRun={() => run({ kind: "more" })} />
+                    ) : null}
+                  </span>
+                </>
+              )}
               <span className="cow-sep">·</span>
               <span className="cow-verbs">
                 <Verb
@@ -3156,7 +3497,18 @@ function OverviewScreen({
                 />
                 <Verb keys="/" label="filter" onRun={startFilter} />
                 <Verb keys="m" label="Main's chat" onRun={() => openChat(main.thread.id)} />
-                <Verb keys="⇥" label="next in queue" off={overview.queue.length === 0} onRun={() => run({ kind: "ask", by: 1 })} />
+                <Verb keys="⇥" label={queueView === "all" ? "next in queue" : `next in ${VIEW_NAME[queueView]}`} off={queueView === "all" ? overview.queue.length === 0 : queueView === "explore" ? queue.explore.length === 0 : queue[queueView].length === 0} onRun={() => run({ kind: "ask", by: 1 })} />
+                <Verb
+                  name="save"
+                  keys="S"
+                  label={(() => {
+                    const id = selectedLine?.thread.id ?? selectedOutside?.thread.id ?? null;
+                    return queueView === "explore" && activeKey?.startsWith("save:") ? "remove save" : id !== null && saveOf(savesState.saves, id) ? "unsave" : "save for later";
+                  })()}
+                  off={selectedTodo !== null || (selectedLine === null && selectedOutside === null && !(queueView === "explore" && activeKey?.startsWith("save:")))}
+                  why="save the thread for later in Explore, with a reason; it changes nothing about the thread"
+                  onRun={() => run({ kind: "save" })}
+                />
                 <Verb name="caps" keys="C" why="how many capabilities are in force, and how many notices wait: C opens them" label={`capabilities ${inForce}${caps.notices.length > 0 ? ` · ${caps.notices.length} to acknowledge` : ""}`} onRun={() => run({ kind: "caps" })} />
                 <Verb keys="f" label="hints" onRun={startHints} />
                 <Verb keys="?" label="legend" onRun={() => setHelp(true)} />

@@ -484,6 +484,18 @@ says why, and what to press instead. `?` shows this map on the page.
 | `/` | filter: type to narrow the page to matching lines; Ctrl+n, Ctrl+p or arrows move, Enter keeps the line, shown and unfolded so j reaches what is under it, Esc cancels |
 | `f` | letter hints on every line, action, link and button in view, the chat's included; again for a menu it opened. A hint on a file opens it in the reader, and one on a link to a thread opens that thread in the pane |
 
+**The queue's views**
+
+| Key | Does |
+| --- | --- |
+| `0` | All: the whole queue, every notice and numbered entry in its order, as it always was; the page starts here. The number of an entry that waits on a choice of yours is bold, in the colour of what needs you |
+| `D` | Decide: only what waits on a choice of yours (asks, questions and permission requests, refusals, failures, briefs with disputes, offers, parked work and reminders that came back, workspace files, held clones, keys, worker caps, and anything the page cannot place), each with why it waits and the key that deals with it |
+| `R` | Review: replies to read and things to acknowledge, with no choice in them; then, apart, replies you have not read outside the queue, which ask nothing |
+| `E` | Explore: the threads you saved for later, each with your reason. Empty until you save one |
+| `Tab` in a view | in Decide, Review or Explore: the next entry of that view only, notices included (Shift+Tab the previous); a line's entry moves the cursor to its line. Enter then opens what the entry leads to, and Space acknowledges what Space acknowledges anywhere. Moving never opens a chat or marks anything seen. Numbers 1 to 9 stay the queue's own numbers in every view. Esc, with no chat or card open, goes back to All |
+| `S` | save the selected thread for later: type why, then Enter. It is listed in Explore, kept in this browser for this project, and nothing about the thread changes. On a saved thread, or a save in Explore, S takes the save off. In Explore, Enter opens the saved thread's chat |
+| the controls | the queue's controls at the side show each view and its count: a click or its hint (f) shows that view. Review counts what waits on you, then +n unread that asks nothing. 0 always goes back to All |
+
 **Reading a thread and talking to it**
 
 | Key | Does |
