@@ -18,6 +18,8 @@ export interface AnswerState {
   save: boolean;
   /** The files a permission request would change; null until they are read. */
   files: readonly FileChange[] | null;
+  /** What was read to find them, in a few words, for the end-to-end run. */
+  filesRead?: string;
   sending: boolean;
   /** Why Enter did nothing, or why sending failed. */
   note: string;
@@ -137,6 +139,7 @@ export function AnswerCard({
         draft={state.permission}
         save={state.save}
         files={state.files}
+        filesRead={state.filesRead}
         textRef={textRef}
         disabled={state.sending}
         onText={onText}

@@ -199,12 +199,28 @@ export interface FileChange {
   from?: "events";
 }
 
-/** The file changes of the tool call `itemId`, from a thread's timeline rows. */
+/** Every row of a timeline, the rows a turn or a delegation holds included, in order. */
+function allRows(rows: readonly unknown[]): Record<string, unknown>[] {
+  const found: Record<string, unknown>[] = [];
+  const walk = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const raw of list) {
+      const row = record(raw);
+      if (!row) continue;
+      found.push(row);
+      walk(row.children);
+      walk(row.childRows);
+    }
+  };
+  walk(rows);
+  return found;
+}
+
+/** The file changes of the tool call `itemId`, from a thread's timeline rows, at any depth. */
 export function fileChanges(rows: readonly unknown[], itemId: string): FileChange[] {
   const changes: FileChange[] = [];
-  for (const raw of rows) {
-    const row = record(raw);
-    if (!row || row.workKind !== "file-change" || row.callId !== itemId) continue;
+  for (const row of allRows(rows)) {
+    if (row.workKind !== "file-change" || row.callId !== itemId) continue;
     const change = record(row.change);
     if (!change || typeof change.path !== "string") continue;
     changes.push({ path: change.path, change: text(change.kind), diff: text(change.diff) });
@@ -249,9 +265,50 @@ export function pendingFileChanges(rows: readonly unknown[], events: readonly un
   return fromRows.length > 0 ? fromRows : fileChangesFromEvents(events, itemId);
 }
 
+/**
+ * What the card read to find a request's files, in a few words, for the
+ * end-to-end run to print: the timeline's rows for the item, and the events
+ * for it among those the list gave.
+ */
+export function changeReadSummary(rows: readonly unknown[], events: readonly unknown[], itemId: string, tries: number): string {
+  const every = allRows(rows);
+  const rowsForItem = every
+    .filter((row) => row.callId === itemId || row.id === itemId)
+    .map((row) => {
+      const change = record(row.change);
+      return `${text(row.kind)}/${text(row.workKind)}${change ? `:change${typeof change.path === "string" ? "+path" : ""}${text(change.diff) ? "+diff" : ""}` : ""}`;
+    });
+  const seqs: number[] = [];
+  const forItem: string[] = [];
+  const ids = new Set<string>();
+  for (const raw of events) {
+    const event = record(raw);
+    if (!event) continue;
+    if (typeof event.seq === "number") seqs.push(event.seq);
+    const item = record(record(event.data)?.item);
+    if (!item) continue;
+    if (item.type === "fileChange") ids.add(text(item.id));
+    if (item.id !== itemId) continue;
+    const paths = Array.isArray(item.changes) ? item.changes.map((change) => text(record(change)?.path) || "?") : [];
+    forItem.push(`${event.seq}:${text(event.type)}:${text(item.status)}:${text(item.approvalStatus) || "-"}:[${paths.join(",")}]`);
+  }
+  return JSON.stringify({
+    itemId,
+    tries,
+    timeline: { rows: every.length, top: rows.length, forItem: rowsForItem },
+    events: {
+      count: events.length,
+      seqs: seqs.length > 0 ? `${Math.min(...seqs)}..${Math.max(...seqs)}` : "",
+      forItem,
+      fileChangeIds: [...ids].slice(0, 5),
+    },
+  });
+}
+
 /** The event kinds `fileChangesFromEvents` reads, and how far back: a request is raised just after its item starts. */
 export const CHANGE_EVENT_TYPES = ["item/started", "item/completed"] as const;
-export const CHANGE_EVENT_PAGE = "200";
+/** bb gives at most 100 events a page. */
+export const CHANGE_EVENT_PAGE = "100";
 
 /** What the user has done on the card so far. */
 export interface PermissionDraft {

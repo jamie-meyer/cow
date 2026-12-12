@@ -9,6 +9,7 @@ import {
   fileChanges,
   fileChangesFromEvents,
   pendingFileChanges,
+  changeReadSummary,
   grantText,
   permissionSummary,
   reasonText,
@@ -232,4 +233,25 @@ test("from the events, the newest one that names the file is used, with a diff o
   assert.deepEqual(fileChangesFromEvents(events, "item-9"), [
     { path: "/tmp/cow-test/new.txt", change: "modify", diff: "-a\n+b\n", from: "events" },
   ]);
+});
+
+test("a change in rows a turn holds is found, and what the card read is said in a few words", () => {
+  const rows = [
+    {
+      kind: "turn",
+      children: [
+        { kind: "work", workKind: "command", callId: "item-1" },
+        { kind: "work", workKind: "file-change", callId: "item-2", change: { path: "/tmp/cow-test/n.txt", kind: "add", diff: "+n\n" } },
+      ],
+    },
+  ];
+  assert.deepEqual(fileChanges(rows, "item-2"), [{ path: "/tmp/cow-test/n.txt", change: "add", diff: "+n\n" }]);
+  const events = waitingWrite("item-3", "/tmp/cow-test/w.txt");
+  const said = JSON.parse(changeReadSummary(rows, events, "item-3", 2));
+  assert.equal(said.itemId, "item-3");
+  assert.equal(said.tries, 2);
+  assert.deepEqual(said.timeline, { rows: 3, top: 1, forItem: [] });
+  assert.equal(said.events.count, 3);
+  assert.equal(said.events.seqs, "51..53");
+  assert.deepEqual(said.events.forItem, ["51:item/started:pending:-:[/tmp/cow-test/w.txt]", "53:item/started:pending:waiting_for_approval:[]"]);
 });

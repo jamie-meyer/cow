@@ -98,6 +98,14 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
 
 /** The key being handled right now, if a key is: which one, and whether it is the key's repeat. */
 let pressing: { code: string; repeat: boolean } | null = null;
+/**
+ * The last key handled, kept until it is let go. The view follows the cursor
+ * when the page draws the cursor's move, and React draws it a moment after
+ * the key's handler has returned: by then `pressing` is gone, and without
+ * this a held key's follow had no margin, so holding the line in view put
+ * the view on it at once, a line a repeat, instead of easing.
+ */
+let lastPressed: { code: string; repeat: boolean; at: number } | null = null;
 /** Scrollers moving because a key is held. */
 const holding = new Set<Scroller>();
 
@@ -105,6 +113,7 @@ const holding = new Set<Scroller>();
 export function whilePressing<T>(key: { code: string; repeat: boolean }, run: () => T): T {
   const before = pressing;
   pressing = { code: key.code, repeat: key.repeat };
+  lastPressed = { code: key.code, repeat: key.repeat, at: Date.now() };
   try {
     return run();
   } finally {
@@ -114,11 +123,19 @@ export function whilePressing<T>(key: { code: string; repeat: boolean }, run: ()
 
 /** A key was let go, or the window lost the keyboard (`null`: every key). */
 export function keyReleased(code: string | null): void {
+  if (code === null || lastPressed?.code === code) lastPressed = null;
   for (const scroller of [...holding]) scroller.release(code);
 }
 
-/** Whether the key being handled is a held key's repeat. */
-export const repeating = (): boolean => pressing?.repeat === true;
+/**
+ * Whether the key being handled is a held key's repeat, or, just after its
+ * handler, the key whose move is being drawn is: until it is let go, or its
+ * repeats stop arriving.
+ */
+export const repeating = (): boolean => {
+  if (pressing) return pressing.repeat;
+  return lastPressed !== null && lastPressed.repeat && Date.now() - lastPressed.at <= HOLD_LAPSE_MS;
+};
 
 /** Keeps one surface moving. */
 export class Scroller {

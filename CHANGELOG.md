@@ -31,15 +31,24 @@ names its file, and a link to lines marks them without a key.
   pending one. The reader measures and marks the lines again whenever the
   lines drawn are replaced, which bb's viewer does when its highlighting
   changes; no new timer.
+- **Holding a key in the list.** The view jumped a line each time the
+  cursor moved, instead of easing. The page draws the cursor's move a
+  moment after the key is handled, and by then cow no longer knew the key
+  was held: it kept no margin, so keeping the line in view put the view
+  on it at once. cow now remembers the held key until it is let go (or its
+  repeats stop), and the view eases on every frame as it was meant to.
+  It has been so since the eased scrolling came in; a headless browser
+  never drew enough frames to show it until now.
+- **The card reads again.** While neither the timeline nor the events name
+  a waiting write's file, the card reads both again, up to five times
+  0.4 seconds apart, and it finds the change in rows a turn holds as well
+  as at the top of the timeline.
 - **Still not known.** Why the marks were missing was worked out from bb's
-  code, not seen in a browser; the end-to-end run settles it. Whether
-  bb 0.52's timeline has a row with the file for a waiting write is read
-  from bb's code too; the end-to-end run now prints, for each waiting
-  write, whether it had one. Holding `j` in the list moves the view a
-  little on every frame, by cow's code and its tests; the end-to-end check
-  that judges it on a real browser has not yet run on one that draws
-  enough frames, and now prints each frame's scroll position beside when
-  the cursor moved and when each key arrived.
+  code, not seen in a browser. On bb 0.52 the card still showed no file in
+  the first end-to-end run of this version, for a reason not yet known;
+  the run now prints what the card read and what bb's API holds for the
+  request's item, before it waits for the file and again if the wait times
+  out.
 
 ## 0.2.35
 

@@ -54,6 +54,7 @@ export function PermissionBody({
   draft,
   save,
   files,
+  filesRead,
   textRef,
   disabled,
   onText,
@@ -66,6 +67,8 @@ export function PermissionBody({
   save: boolean;
   /** Null while the thread's timeline is being read. */
   files: readonly FileChange[] | null;
+  /** What was read to find the files, for the end-to-end run. */
+  filesRead?: string;
   textRef: RefObject<HTMLInputElement | null>;
   disabled: boolean;
   onText: (value: string) => void;
@@ -76,7 +79,7 @@ export function PermissionBody({
   const chosen = chosenOption(draft, ask);
   return (
     <>
-      <p className="cow-perm-kind" data-cow-permission={subject.kind}>
+      <p className="cow-perm-kind" data-cow-permission={subject.kind} data-cow-permission-read={filesRead}>
         Permission request · {subject.kind === "command" ? "it wants to run a command" : "it wants to change a file"}
       </p>
       {subject.kind === "command" ? (

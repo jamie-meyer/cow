@@ -30,8 +30,9 @@ import {
   emptyPermissionDraft,
   CHANGE_EVENT_PAGE,
   CHANGE_EVENT_TYPES,
+  changeReadSummary,
   fileChanges,
-  fileChangesFromEvents,
+  pendingFileChanges,
 } from "./permission.ts";
 import { type PickUp, parsePickUp } from "./pickup.ts";
 import { ConfirmPrompt, TextPrompt } from "./prompts.tsx";
@@ -169,9 +170,16 @@ export interface Verbs {
 
 const errorText = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
+/** How many times a request's files are read while nothing names them, and how far apart. */
+const CHANGE_READ_TRIES = 5;
+const CHANGE_READ_GAP_MS = 400;
+
 export function useVerbs(host: VerbHost): Verbs {
   const { sdk, overview, main, parks, setCursor, say, focusOverview } = host;
   const [modal, setModal] = useState<Modal | null>(null);
+  /** The modal as last drawn, for work that outlives the render that started it. */
+  const modalRef = useRef(modal);
+  modalRef.current = modal;
   const [undo, setUndo] = useState<readonly UndoEntry[]>([]);
   const promptRef = useRef<HTMLInputElement | null>(null);
   const answerRef = useRef<HTMLInputElement | null>(null);
@@ -630,32 +638,44 @@ export function useVerbs(host: VerbHost): Verbs {
     );
   };
 
-  /** The file and diff a request is about are in the thread's timeline, not in the request. */
+  /**
+   * The file and diff a request is about are in the thread's timeline, not in
+   * the request; bb 0.52's timeline row for a write that waits on you names no
+   * file, and the thread's events still do. Read again a few times while
+   * neither names one: the request can be raised a moment before either has it.
+   */
   const readChange = (threadId: string, ask: PermissionAsk) => {
-    const show = (files: ReturnType<typeof fileChanges>) =>
+    // Null while it is still being read: the card says so.
+    const show = (files: ReturnType<typeof fileChanges> | null, filesRead?: string) =>
       setModal((current) =>
         current?.kind === "answer" && current.threadId === threadId && current.ask?.id === ask.id
-          ? { ...current, files }
+          ? { ...current, files, filesRead }
           : current,
       );
     if (ask.subject.kind !== "file_change") return show([]);
-    // bb 0.52's timeline row for a write that waits on the person names no
-    // file; the thread's events still do.
-    const fromEvents = () =>
-      sdk.threads.events
-        .list({ threadId, limit: CHANGE_EVENT_PAGE, order: "desc", types: CHANGE_EVENT_TYPES as never })
-        .then((events) => fileChangesFromEvents(events, ask.itemId), () => []);
-    sdk.threads.timeline({ threadId }).then(
-      (timeline) => {
-        const found = fileChanges((timeline as { rows?: unknown[] }).rows ?? [], ask.itemId);
-        return found.length > 0 ? found : fromEvents();
-      },
-      fromEvents,
-    ).then(
-      show,
-      // The card then says bb has not named the file.
-      () => show([]),
-    );
+    const stillOpen = () => {
+      const current = modalRef.current;
+      return current?.kind === "answer" && current.threadId === threadId && current.ask?.id === ask.id;
+    };
+    const read = async (tries: number): Promise<void> => {
+      const [rows, events] = await Promise.all([
+        sdk.threads.timeline({ threadId }).then(
+          (timeline) => (timeline as { rows?: unknown[] }).rows ?? [],
+          () => [] as unknown[],
+        ),
+        sdk.threads.events
+          .list({ threadId, limit: CHANGE_EVENT_PAGE, order: "desc", types: CHANGE_EVENT_TYPES as never })
+          .then((list) => list as unknown[], () => [] as unknown[]),
+      ]);
+      const files = pendingFileChanges(rows, events, ask.itemId);
+      const summary = changeReadSummary(rows, events, ask.itemId, tries);
+      if (files.length > 0 || tries >= CHANGE_READ_TRIES || !stillOpen()) return show(files, summary);
+      show(null, summary);
+      await new Promise((resolve) => setTimeout(resolve, CHANGE_READ_GAP_MS));
+      return read(tries + 1);
+    };
+    // The card then says bb has not named the file.
+    read(1).catch(() => show([]));
   };
 
   /** What a capability made from a request would start as: the command itself, or the directory of the file. */

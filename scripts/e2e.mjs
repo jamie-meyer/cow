@@ -4928,6 +4928,59 @@ const lastApproval = async (id) => {
 const pendingOf = async (id) => (await api(`/threads/${id}/interactions`)).filter((interaction) => interaction.status === "pending");
 
 /**
+ * One line on what the permission card holds and what it could have read: the card's dataset and
+ * text, what the card itself read (its data-cow-permission-read: the timeline's rows and the events
+ * for the request's item, as the page's own SDK gave them), the pending request as bb's API has it,
+ * and the timeline's rows and events for that item as the API gives them. Printed before waiting for
+ * the file on the card, and again when that wait times out.
+ */
+async function noteCard(page, threadId, when) {
+  try {
+    const card = JSON.parse(
+      await page.eval(`JSON.stringify((() => {
+        const el = document.querySelector("[data-cow-answer]");
+        if (!el) return null;
+        return { data: { ...el.dataset }, text: (el.textContent ?? "").replace(/\\s+/g, " ").slice(0, 300), read: el.querySelector("[data-cow-permission-read]")?.dataset.cowPermissionRead ?? null, files: [...el.querySelectorAll("[data-cow-permission-file]")].map((f) => f.dataset.cowPermissionFile) };
+      })())`),
+    );
+    const asks = (await pendingOf(threadId)).map((interaction) => ({ id: interaction.id, kind: interaction.payload?.kind, subject: interaction.payload?.subject?.kind, itemId: interaction.payload?.subject?.itemId ?? null }));
+    const itemId = asks.find((ask) => ask.subject === "file_change")?.itemId ?? null;
+    const rows = [];
+    const walk = (list) => {
+      for (const row of list ?? []) {
+        rows.push(row);
+        walk(row.children);
+        walk(row.childRows);
+      }
+    };
+    const timeline = await api(`/threads/${threadId}/timeline`);
+    walk(timeline.rows);
+    const rowsForItem = rows.filter((row) => itemId !== null && (row.callId === itemId || row.id === itemId)).map((row) => `${row.kind}/${row.workKind ?? ""}${row.change ? `:change${row.change.path ? "+path" : ""}${row.change.diff ? "+diff" : ""}` : ""}${Array.isArray(row.changes) ? `:changes${row.changes.length}` : ""}`);
+    const events = await api(`/threads/${threadId}/events?limit=100&order=desc&types=item/started,item/completed`).catch((cause) => ({ error: String(cause) }));
+    const list = Array.isArray(events) ? events : [];
+    const forItem = list
+      .filter((event) => event.data?.item?.id === itemId)
+      .map((event) => `${event.seq}:${event.type}:${event.data.item.status}:${event.data.item.approvalStatus ?? "-"}:[${(event.data.item.changes ?? []).map((change) => change.path ?? "?").join(",")}]`);
+    console.log(
+      `  note: card ${when}: ${JSON.stringify({ card, asks, timeline: { top: (timeline.rows ?? []).length, all: rows.length, forItem: rowsForItem, page: timeline.timelinePage ? { older: !!timeline.timelinePage.olderCursor } : null }, events: Array.isArray(events) ? { count: list.length, cut: list.length >= 100, forItem, fileChangeIds: [...new Set(list.filter((event) => event.data?.item?.type === "fileChange").map((event) => event.data.item.id))].slice(0, 5) } : events })}`,
+    );
+  } catch (cause) {
+    console.log(`  note: card ${when}: could not read it: ${cause}`);
+  }
+}
+
+/** Wait for the file on the permission card, saying what the card holds before, and again if it never comes. */
+async function waitForCardFile(page, threadId, wait) {
+  await noteCard(page, threadId, "before waiting for its file");
+  try {
+    return await wait();
+  } catch (cause) {
+    await noteCard(page, threadId, "when the wait for its file timed out");
+    throw cause;
+  }
+}
+
+/**
  * One line saying, for a write waiting on the person, whether the thread's timeline had a
  * file-change row for the request's item, and what it carried. bb 0.52's timeline keeps only
  * an item's latest version, which for a waiting write names no file; cow then reads the file
@@ -4937,7 +4990,16 @@ async function noteWaitingWrite(page, threadId) {
   const ask = (await pendingOf(threadId)).find((interaction) => interaction.payload?.subject?.kind === "file_change");
   const itemId = ask?.payload?.subject?.itemId ?? null;
   if (itemId === null) return console.log(`  note: waiting write: no pending file change on the thread`);
-  const rows = (await api(`/threads/${threadId}/timeline`)).rows.filter((row) => row.callId === itemId);
+  const all = [];
+  const walk = (list) => {
+    for (const row of list ?? []) {
+      all.push(row);
+      walk(row.children);
+      walk(row.childRows);
+    }
+  };
+  walk((await api(`/threads/${threadId}/timeline`)).rows);
+  const rows = all.filter((row) => row.callId === itemId);
   const changeRows = rows.filter((row) => row.workKind === "file-change");
   const card = await page.eval(`JSON.stringify([...document.querySelectorAll("[data-cow-permission-from]")].map((el) => el.dataset.cowPermissionFrom + (el.querySelector("[data-cow-permission-diff]") ? "+diff" : "")))`);
   console.log(
@@ -5046,6 +5108,7 @@ async function capsChecks(page, ids, shot, chooseMain) {
   const openCard = async (id, what) => {
     await select(id);
     await page.key("a");
+    if (what.includes("data-cow-permission-file")) return waitForCardFile(page, id, () => page.waitFor(what, { label: "the card" }));
     await page.waitFor(what, { label: "the card" });
   };
 
@@ -6984,11 +7047,29 @@ async function main() {
     const smooth = await framesSmooth(page);
     // When each j reached the page, to set beside the frames.
     await page.eval(`(() => { window.__cowKeyTimes = []; window.__cowKeyTimer = (event) => { if (event.key === "j") window.__cowKeyTimes.push(performance.now()); }; window.addEventListener("keydown", window.__cowKeyTimer, true); return true; })()`);
+    // Who moves the list: each write to its scrollTop (with the first caller outside the setter), and each scroll event.
+    await page.eval(`(() => {
+      const v = document.querySelector(".cow-main");
+      const own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+      window.__cowWrites = []; window.__cowScrolls = [];
+      Object.defineProperty(v, "scrollTop", { configurable: true, get() { return own.get.call(this); }, set(value) { const at = (new Error().stack ?? "").split("\\n")[2]?.trim().replace(/\\(.*\\/(?=[^/]+$)/, "(") ?? ""; window.__cowWrites.push([performance.now(), Math.round(value * 10) / 10, at]); own.set.call(this, value); } });
+      window.__cowScrollEar = () => window.__cowScrolls.push([performance.now(), v.scrollTop]);
+      v.addEventListener("scroll", window.__cowScrollEar, { passive: true });
+      return true;
+    })()`);
     const stopList = await sampleFrames(page, listView, { timed: true });
     await holdKey(page, "j", 2000);
     await atRest(page, `document.querySelector(".cow-main").scrollTop`);
     const listTimed = (await stopList()).filter((sample) => sample[1]);
     const keyTimes = JSON.parse(await page.eval(`(() => { window.removeEventListener("keydown", window.__cowKeyTimer, true); return JSON.stringify(window.__cowKeyTimes); })()`));
+    const movers = JSON.parse(
+      await page.eval(`(() => {
+        const v = document.querySelector(".cow-main");
+        delete v.scrollTop;
+        v.removeEventListener("scroll", window.__cowScrollEar);
+        return JSON.stringify({ writes: window.__cowWrites, scrolls: window.__cowScrolls, reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, height: v.clientHeight });
+      })()`),
+    );
     const listFrames = listTimed.map((sample) => sample[1]);
     const cursorFrames = listFrames.filter((frame) => frame[1] !== null);
     const outOfView = cursorFrames.filter((frame) => frame[1] < -1 || frame[2] < -1);
@@ -7007,6 +7088,9 @@ async function main() {
       const ms = (time) => Math.round(time - t0);
       const cursorMoves = listTimed.filter((sample, i) => i > 0 && sample[1][4] !== listTimed[i - 1][1][4]).map((sample) => ms(sample[0]));
       console.log(`  note: holding j, frames (ms:scrollTop) ${listTimed.map((sample) => `${ms(sample[0])}:${Math.round(sample[1][0] * 10) / 10}`).join(" ")} | cursor moved at ${cursorMoves.join(" ")} | j at ${keyTimes.map(ms).join(" ")}`);
+      // Writes by cow's scroller on most frames, and scroll events only after them, mean the view eases; scroll events with no write before them mean the browser moved it.
+      const callers = [...new Set(movers.writes.map((write) => write[2]))].slice(0, 3);
+      console.log(`  note: holding j, list ${movers.height}px high, reduced motion ${movers.reduced}; scrollTop writes (ms:value) ${movers.writes.map((write) => `${ms(write[0])}:${write[1]}`).join(" ")} by ${callers.join(" ; ") || "nothing"} | scroll events ${movers.scrolls.map((scroll) => `${ms(scroll[0])}:${Math.round(scroll[1] * 10) / 10}`).join(" ")}`);
     }
     check(
       "and the view follows it on many frames, never faster than the cursor goes, nor a line at once",
@@ -8133,7 +8217,7 @@ async function main() {
       label: "the file request on its line",
     });
     await page.key("a");
-    await page.waitFor(`!!document.querySelector("[data-cow-permission-file]")`, { label: "the file on the card" });
+    await waitForCardFile(page, ids.perms, () => page.waitFor(`!!document.querySelector("[data-cow-permission-file]")`, { label: "the file on the card" }));
     await noteWaitingWrite(page, ids.perms);
     fileCard = JSON.parse(
       await page.eval(`JSON.stringify({

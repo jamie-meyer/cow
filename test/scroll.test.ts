@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { END_CHASE_MS, FOLLOW_MS, HOLD_SPEED, JUMP_MS, STEP_MS, STOP_MS, Scroller, type Frames, type Surface, keyReleased, whilePressing } from "../src/scroll.ts";
 
 /** A page of `size` pixels showing `height` of them, and a clock that moves only when told. */
@@ -52,6 +52,9 @@ function world({ size = 100_000, height = 500, start = 10_000, hz = 60, reduced 
 }
 
 const press = (code: string, repeat: boolean, run: () => void) => whilePressing({ code, repeat }, run);
+
+// A key a test leaves held stays held for the next follow, as a real held key does: let every key go between tests.
+beforeEach(() => keyReleased(null));
 
 /** Hold a key for `ms`, its repeats every `every` ms after a first delay, then let it go. */
 function hold(w: ReturnType<typeof world>, dir: 1 | -1, ms: number, { delay = 300, every = 33, code = dir > 0 ? "KeyJ" : "KeyK" } = {}) {
@@ -219,6 +222,8 @@ test("with reduce motion every motion is a jump", () => {
   assert.equal(w.top(), 10_060);
   press("KeyJ", true, () => w.scroller.step(1, 60));
   assert.equal(w.top(), 10_120);
+  // Let go: a follow while a key is held keeps a margin; this one is the least way.
+  keyReleased("KeyJ");
   w.scroller.jump(0);
   assert.equal(w.top(), 0);
   w.scroller.follow(2_000, 2_017);
@@ -337,4 +342,34 @@ test("gone to the end, it stays with an end that keeps moving off, and stops onc
   scroller.jump("end");
   for (let i = 0; i < (JUMP_MS + END_CHASE_MS) / 50 + 3; i += 1) frame(30);
   assert.equal(scroller.moving, false);
+});
+
+test("a held key's cursor followed after its handler has returned, as the page draws it, still eases", () => {
+  // The page moves the cursor in the key's handler and follows it when the move is drawn, a moment later.
+  const w = world({ start: 0 });
+  const row = 17;
+  let line = 20;
+  const key = (repeat: boolean) => {
+    press("KeyJ", repeat, () => {
+      line += 1;
+    });
+    w.scroller.follow(line * row, line * row + row);
+  };
+  key(false);
+  const tops = [...w.pass(300)];
+  for (let held = 0; held < 1500; held += 50) {
+    key(true);
+    tops.push(...w.pass(50));
+  }
+  keyReleased("KeyJ");
+  const moves = tops.slice(1).map((top, i) => top - tops[i]!);
+  // Never a line in one frame, and moving on most frames once it moves.
+  assert.ok(Math.max(...moves) < row / 2, `largest move ${Math.max(...moves)}`);
+  const first = moves.findIndex((move) => move > 0);
+  assert.ok(moves.slice(first).filter((move) => move > 0.25).length >= moves.slice(first).length * 0.7);
+  // Let go, the next follow has no margin again: the least way.
+  const atRest = w.top();
+  w.scroller.follow(atRest + 500, atRest + 517);
+  w.pass(FOLLOW_MS + 20);
+  assert.equal(w.top(), atRest + 17);
 });
