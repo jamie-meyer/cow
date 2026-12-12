@@ -225,7 +225,7 @@ context card and in `bb cow status`. The base is the local branch bb says
 the worktree was made from, otherwise the repository's default branch as
 found locally. It is worked out read-only by a trial merge (`git merge-tree
 --write-tree`, git 2.38 or later) that writes nothing into the repository
-and fetches nothing, again only when the branch's tip or the base's moves,
+and fetches nothing, repeated when either tip moves or after a failed check,
 and anything that fails reads "not known", never "clean". Uncommitted
 changes are not in the trial merge, and the line says when there are some
 (cow works that out itself, with a git that starts no program the checkout
@@ -233,6 +233,16 @@ names: see "git in a thread's folder" under the limits of signing and
 capabilities).
 A conflict also shows beside a brief you have not read or an ask about
 merging, and never queues anything by itself. **cow never merges.**
+Use `f` and the hint on a worker's merge mark, the brief's trial merge or
+a merge ask to see the local command, commits and attempts. `q` returns.
+The watch keeps up to three attempts in memory for the same checkout and
+commit pair while the checkout is in the server cache. If a refresh fails
+or the check expires, the current result is unknown. The last conflict or
+failed attempt stays marked `stale` for the same checkout. Use `f` on that
+mark to read the attempts in checkout host time. A retry includes earlier
+attempts only when both commits match again.
+Reading a cached result adds no attempt. This checks conflicts only and
+runs no application tests. Neither a brief nor an ask pins those commits.
 Details are under [Merge-readiness](docs/reference.md#merge-readiness).
 
 **Kept.** For a thread you want around without it asking for anything, an
@@ -438,6 +448,13 @@ without being put under it in bb, so bb neither notifies nor archives it
 with Main. Answer or close its asks there. Capabilities are never copied:
 the new thread asks again with `bb cow cap request`. When you no longer need
 the thread before, archive it.
+
+After several switches, each earlier Main's open asks and permission
+requests stay on its own line, even if you archive a Main in between.
+For Main and projects, `bb cow status` lists previous thread IDs on the
+current thread's line, most recent first, even after archival
+(`place.previousThreadIds` in JSON). An older page cannot undo a switch
+once another thread has taken that place.
 
 If a step fails, cow stops there, and the line says what was done and what
 was not: `a`, then `1` finishes and `2` takes back what was done. `u` takes

@@ -6,6 +6,7 @@
 import { z } from "zod";
 import type { CardRow, CardSection } from "../card.ts";
 import { formatAge } from "../text.ts";
+import { asOf, expired, observationSchema, time, trialSchema } from "./evidence.ts";
 
 export const mergeFactsSchema = z.object({
   state: z.enum(["clean", "conflict", "unknown", "none"]),
@@ -22,6 +23,14 @@ export const mergeFactsSchema = z.object({
   at: z.number(),
   checkedAt: z.number(),
   clone: z.boolean(),
+  /** Null when the host stopped before merge-tree. Absent without a host report. */
+  trial: trialSchema.nullable().optional(),
+  /** Host clock, after the command and all other reads have returned. */
+  reportedAt: time.optional(),
+  /** Attempt history retained through a gap, never a current answer. */
+  lastTrial: trialSchema.optional(),
+  /** Added only by the watch when publishing an answer. */
+  observation: observationSchema.optional(),
 });
 export type MergeFacts = z.infer<typeof mergeFactsSchema>;
 
@@ -40,11 +49,21 @@ const baseName = (facts: MergeFacts) => facts.base ?? "its base";
 export const mergeShown = (facts: MergeFacts | null | undefined): facts is MergeFacts => facts != null && facts.state !== "none";
 
 /** On the thread's line: short and quiet when all is well, loud only for a conflict. Null when there is nothing to say. */
-export function mergeLineText(facts: MergeFacts | null | undefined): { text: string; tone: "quiet" | "loud"; title: string } | null {
+export function mergeLineText(facts: MergeFacts | null | undefined, now = Date.now()): { text: string; tone: "quiet" | "loud"; title: string } | null {
   if (!mergeShown(facts)) return null;
+  if (facts.observation) facts = asOf(facts, now);
   const into = `into ${baseName(facts)}${facts.clone ? " in the clone's source folder" : ""}`;
   const aside = facts.dirty ? "; uncommitted changes are not in the trial merge" : "";
-  if (facts.state === "unknown") return { text: "merge not known", tone: "quiet", title: `whether it merges ${into} is not known: ${facts.why ?? "no reason given"}` };
+  if (facts.lastTrial) {
+    const last = facts.lastTrial.attempts.at(-1)?.result;
+    if (last === "clean") return { text: "stale · attempt history", tone: "quiet", title: "Earlier attempts only · current merge not known" };
+    const clash = last === "conflict";
+    return { text: clash ? "stale · conflict" : "stale · trial failed", tone: "loud", title: "Last trial only · current merge not known" };
+  }
+  if (facts.state === "unknown") {
+    const stale = facts.observation && expired(facts, now) ? "stale · " : "";
+    return { text: `${stale}merge not known`, tone: "quiet", title: `whether it merges ${into} is not known: ${facts.why ?? "no reason given"}` };
+  }
   if (facts.state === "conflict") {
     const named = facts.conflicts.slice(0, NAMED_FILES).join(", ");
     const more = facts.conflictCount > NAMED_FILES ? ` and ${facts.conflictCount - NAMED_FILES} more` : "";
@@ -57,9 +76,12 @@ export function mergeLineText(facts: MergeFacts | null | undefined): { text: str
 /** The context card's section: ahead, behind, the base, the conflicting files, and when it was worked out. Null when there is nothing to say. */
 export function mergeSection(facts: MergeFacts | null | undefined, now: number): CardSection | null {
   if (!mergeShown(facts)) return null;
+  if (facts.observation) facts = asOf(facts, now);
   const where = facts.clone ? `${baseName(facts)}, in the source folder` : baseName(facts);
   const rows: CardRow[] = [];
-  const when = `worked out ${formatAge(Math.max(0, now - facts.at))} ago`;
+  const when = facts.reportedAt !== undefined && time.safeParse(facts.at).success
+    ? `host check started ${new Date(facts.at).toISOString()}`
+    : `worked out ${formatAge(Math.max(0, now - facts.at))} ago`;
   if (facts.state === "unknown") {
     rows.push({ text: "not known", detail: facts.why ?? undefined, badges: [{ text: "not known", tone: "muted" }] });
   } else {
@@ -73,7 +95,7 @@ export function mergeSection(facts: MergeFacts | null | undefined, now: number):
     rows.push({ text: `${facts.ahead} ahead · ${facts.behind} behind`, detail: facts.branch ? `${facts.branch} → ${where}` : undefined });
     if (facts.dirty) rows.push({ text: "uncommitted changes", detail: "not in the trial merge", badges: [{ text: "not counted", tone: "warn" }] });
   }
-  rows.push({ text: when, detail: "again when either tip moves" });
+  rows.push({ text: when, detail: facts.observation && expired(facts, now) ? "stale · tips need checking" : "again when either tip moves" });
   return { title: `Merge into ${baseName(facts)}`, rows };
 }
 
@@ -93,8 +115,9 @@ export interface StatusMerge {
   at: number;
 }
 
-export function statusMerge(facts: MergeFacts | null | undefined): StatusMerge | null {
+export function statusMerge(facts: MergeFacts | null | undefined, now = Date.now()): StatusMerge | null {
   if (!mergeShown(facts)) return null;
+  if (facts.observation) facts = asOf(facts, now);
   return {
     state: facts.state as StatusMerge["state"],
     base: facts.base,
@@ -123,9 +146,11 @@ export function statusMergeText(merge: StatusMerge): string {
 
 /** Beside a brief waiting for the person, or an ask about merging: what they should know before they say merge. Null unless it conflicts. */
 export function conflictNote(facts: MergeFacts | null | undefined): string | null {
+  if (facts?.lastTrial?.attempts.at(-1)?.result === "conflict") return "last check stale · conflict · current merge not known";
   if (!facts || facts.state !== "conflict") return null;
   const more = facts.conflictCount > NAMED_FILES ? ` and ${facts.conflictCount - NAMED_FILES} more` : "";
-  return `its branch conflicts with ${baseName(facts)} in ${files(facts.conflictCount)}: ${facts.conflicts.slice(0, NAMED_FILES).join(", ")}${more}`;
+  const stale = facts.observation && expired(facts, Date.now()) ? "last check stale · " : "";
+  return `${stale}its branch conflicts with ${baseName(facts)} in ${files(facts.conflictCount)}: ${facts.conflicts.slice(0, NAMED_FILES).join(", ")}${more}`;
 }
 
 /** An ask is about merging when its question or an option says so. */

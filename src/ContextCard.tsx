@@ -3,8 +3,10 @@
 // pane. What is in it comes from cow's server (see `card-backend.ts`); this
 // draws it as plain text, one line per row.
 
-import { useEffect, useRef, useState } from "react";
-import { useRpc } from "@get-bb/plugin-sdk/app";
+import { useContext, useEffect, useRef, useState } from "react";
+import { experimental_usePluginId, useRpc } from "@get-bb/plugin-sdk/app";
+import { MergeContext } from "./MergeMarks.tsx";
+import { mergeSection } from "./merge/text.ts";
 import type { cardRpcContract } from "./card-backend.ts";
 import { CARD_REST_MS, type Card, CardCache, PANE_OPEN_LINES, cardRowCount, cardShown } from "./card.ts";
 
@@ -75,6 +77,9 @@ interface CardProps {
 
 /** The card itself. Nothing in it is a stop for j and k; f hints its links, files and, folded in the pane, its section titles. */
 export function ContextCard({ card, where, onOpenFile, onOpenUrl }: CardProps) {
+  // A card has a separate cache. Never let its copy outlive the watch's answer.
+  const own = experimental_usePluginId();
+  const merge = mergeSection(useContext(MergeContext).facts[card.threadId], Date.now());
   const tall = where === "pane" && cardRowCount(card) > PANE_OPEN_LINES;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   // Folding is per thread: another thread's card starts folded again.
@@ -90,7 +95,7 @@ export function ContextCard({ card, where, onOpenFile, onOpenUrl }: CardProps) {
     <section className={`cow-ctx cow-ctx-${where}`} data-cow-ctx={card.threadId} aria-label="what bb and other plugins know about this thread" onMouseDown={(event) => event.preventDefault()}>
       {card.sources.map((source) => (
         <div key={source.pluginId} className="cow-ctx-src" data-cow-ctx-source={source.pluginId}>
-          {source.sections.map((section, index) => {
+          {(source.pluginId === own ? (merge ? [merge] : []) : source.sections).map((section, index) => {
             const key = `${source.pluginId}\u0000${index}`;
             const folded = tall && !open.has(key);
             return (

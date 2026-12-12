@@ -29,6 +29,7 @@ import type { RaisedData } from "./raisedData.ts";
 import { fileAttribute } from "./reader/trigger.ts";
 import { formatAge } from "./text.ts";
 import { followInto } from "./scroll.ts";
+import { TrialLink } from "./MergeMarks.tsx";
 
 const LABEL_TEXT: Record<Label, string> = { checked: "checked", inferred: "inferred", "not-checked": "not checked" };
 const VERDICT_TEXT: Record<Verdict, string> = { supported: "supported", "not-supported": "not supported", "cannot-tell": "cannot tell" };
@@ -463,11 +464,12 @@ function Sheet({ open, host, items, asks, onSelect }: { open: Open; host: SheetH
           Brief{version ? ` v${version.version}` : ""} · {title}
         </b>
         {version ? <span>submitted {formatAge(Math.max(0, host.now - version.submittedAt))} ago</span> : null}
-        <span className="cow-sheet-what">
-          {version?.shown
-            ? "An audit by one model of the evidence the agent attached, against the task and the diff, both clipped. It ran nothing."
-            : "An audit by one model of the evidence the agent chose to attach. It cannot see what was left out."}
-        </span>
+        {version ? (
+          <span className="cow-sheet-what">
+            Claims come from the agent. A model audit reads {version.shown ? "the evidence, task and diff" : "the evidence the agent attached"}. It runs nothing.
+          </span>
+        ) : null}
+        <TrialLink threadId={open.threadId} from={version ? "brief" : "checkout"} />
       </div>
       <div className="cow-sheet-body" data-cow-scroll="" ref={ref}>
         {body}
@@ -479,7 +481,7 @@ function Sheet({ open, host, items, asks, onSelect }: { open: Open; host: SheetH
           </span>
         ) : (
           <span>
-            <kbd>j</kbd> <kbd>k</kbd> move · <kbd>l</kbd> <kbd>⏎</kbd> open evidence · <kbd>h</kbd> close it · <kbd>gg</kbd> <kbd>G</kbd> · <kbd>a</kbd> answer a judgement call · <kbd>c</kbd> check again · <kbd>f</kbd> hints · <kbd>q</kbd> <kbd>Esc</kbd> close
+            <kbd>j</kbd> <kbd>k</kbd> move · <kbd>l</kbd> <kbd>⏎</kbd> open evidence · <kbd>h</kbd> close it · <kbd>gg</kbd> <kbd>G</kbd> · <kbd>a</kbd> answer a judgement call · <kbd>c</kbd> repeat model audit · <kbd>f</kbd> hints · <kbd>q</kbd> <kbd>Esc</kbd> close
           </span>
         )}
         {open.note ? (

@@ -112,7 +112,7 @@ test("the pull request's section: number, title, state, checks, review, link", (
     },
   };
   assert.deepEqual(pullRequestSection(answer, "env1"), {
-    title: "Pull request",
+    title: "PR · checked commit unknown",
     rows: [
       {
         text: "#12 Fix it",
@@ -129,6 +129,40 @@ test("the pull request's section: number, title, state, checks, review, link", (
   assert.equal(pullRequestSection({ env1: { outcome: "absent" } }, "env1"), null);
   assert.equal(pullRequestSection(answer, "env2"), null);
   assert.equal(pullRequestSection("garbage", "env1"), null);
+});
+
+test("the heading scopes PR checks even when the branches are missing", () => {
+  for (const [state, text, tone] of [
+    ["passing", "checks pass", "ok"],
+    ["failing", "checks fail", "bad"],
+    ["pending", "checks running", "warn"],
+  ]) {
+    const pullRequest = { number: 12, title: "Fix it", checks: { state } };
+    assert.deepEqual(pullRequestSection({ env1: { outcome: "available", pullRequest } }, "env1"), {
+      title: "PR · checked commit unknown",
+      rows: [{ text: "#12 Fix it", badges: [{ text, tone }] }],
+    });
+  }
+});
+
+test("absent, malformed and unrecognized checks leave the PR heading and other badges alone", () => {
+  const pr = { number: 12, title: "Fix it", state: "open", review: { state: "approved" } };
+  const states = ["no_checks", "unknown", "other", "constructor", "__proto__", "toString", null, 1, ["passing"], { toString: "passing" }];
+  for (const checks of [undefined, null, "passing", [], {}, ...states.map((state) => ({ state }))]) {
+    const pullRequest = checks === undefined ? pr : { ...pr, checks };
+    assert.deepEqual(pullRequestSection({ env1: { outcome: "available", pullRequest } }, "env1"), {
+      title: "Pull request",
+      rows: [
+        {
+          text: "#12 Fix it",
+          badges: [
+            { text: "open", tone: "info" },
+            { text: "approved", tone: "ok" },
+          ],
+        },
+      ],
+    });
+  }
 });
 
 test("changed files: committed and uncommitted, each once, the first few named and the rest counted", () => {

@@ -222,6 +222,7 @@ import { promisify } from "node:util";
 import { connect, newContextTab, newTab, sleep } from "./cdp.mjs";
 import { glidesWell, judgeGlide } from "./glide.mjs";
 import { COPY_ID, createSigner, guardPlugin } from "./sign.mjs";
+import { SAMPLE_BRIEF, observeSample } from "../test/brief-verdict-sample.ts";
 
 const run = promisify(execFile);
 
@@ -667,10 +668,8 @@ const DIFF_BRIEF = {
     { id: "reset", text: "src/reset.js exports reset(counter), which clears the counter.", label: "inferred" },
   ],
 };
-const CLEAN_BRIEF = {
-  summary: "Set the retry count.",
-  claims: [{ id: "retries", text: "The config sets retries to 2.", label: "checked", evidence: [{ description: "the config file after the change", text: "# service config\nrequest_timeout_seconds = 30\nretries = 2" }] }],
-};
+/** A brief a reading checker may pass or dispute: see test/brief-verdict-sample.ts, whose replay checks both pages without a model. */
+const CLEAN_BRIEF = SAMPLE_BRIEF;
 
 /**
  * Bring the three fixtures to where these checks start: no ask open; a brief
@@ -718,6 +717,11 @@ async function prepareRaised(ids) {
   }
   // Every run starts with both unread.
   for (const id of [ids.briefer, ids.asker, ids.bdiff]) await signer.must("brief_read", { threadId: id, version: (await briefOf(id)).version, read: false });
+  // What the live checker said of the sample is a model's judgement, not cow's: either answer is real. It is
+  // recorded here and decides which page the checks below expect; the page is then held to it strictly.
+  // A check that gave no answer throws, as before. Both pages are replayed without a model in test/brief-verdict.test.ts.
+  const sample = observeSample(await briefOf(ids.asker));
+  console.log(`model observation: the checker said ${sample.said.join(", ")}${sample.flagged ? `, ${sample.flagged} flagged file(s)` : ""} of the sample brief; the page is expected to show it ${sample.expect}`);
 
   const call = JSON.parse((await cowAs(ids.amain, "ask", "--question", "Keep the old endpoint for a week?", "--option", "keep it", "--option", "remove it now", "--json")).stdout).ask;
   await set("checkerProvider", "cow-test-no-such-provider");
@@ -733,11 +737,11 @@ async function prepareRaised(ids) {
       await set("checkerProvider", "claude-code");
     }
   };
-  return { call, submitFailing };
+  return { call, submitFailing, sample };
 }
 
 async function raisedChecks(page, ids, shot, chooseMain) {
-  const { call, submitFailing } = await prepareRaised(ids);
+  const { call, submitFailing, sample } = await prepareRaised(ids);
   const mainLine = `document.querySelector(".cow-mainline")`;
   const lineEl = (id) => `document.querySelector('.cow-main [data-cow-line="${id}"]')`;
   const doing = (id) =>
@@ -793,9 +797,9 @@ async function raisedChecks(page, ids, shot, chooseMain) {
   );
   check("an ask raised by a fixture is in the queue", (await page.eval(queued(ids.asker))) === "asks you: Which colour? (and 2 more)", String(await page.eval(queued(ids.asker))));
   check(
-    "an ask outranks the brief on the same line, which keeps its mark: the checker disputed nothing",
-    (await page.eval(briefMark(ids.asker))) === "clean",
-    String(await page.eval(briefMark(ids.asker))),
+    `an ask outranks the brief on the same line, which keeps its mark: ${sample.expect === "clean" ? "the checker disputed nothing" : "disputed, as the checker answered"}`,
+    (await page.eval(briefMark(ids.asker))) === sample.expect,
+    `${await page.eval(briefMark(ids.asker))}, observed ${sample.said.join(", ")}`,
   );
 
   // -- briefs on the lines --
@@ -911,35 +915,86 @@ async function raisedChecks(page, ids, shot, chooseMain) {
   await page.waitFor(`!${card} && ${lineEl(ids.asker)}?.dataset.cowAsks === undefined`, { label: "the withdrawn ask leaving the page" });
   check("a withdrawn ask leaves the line, the queue and its open card at once", (await page.eval(message)).includes("no longer open") && !(await page.eval(doing(ids.asker))).startsWith("asks you"), await page.eval(message));
 
-  // -- a clean brief does not enter the queue --
-  await page.waitFor(`${lineEl(ids.asker)}?.dataset.cowReply === ""`, { label: "the fixture's reply on its line", timeout: 60_000 });
-  await select(ids.asker);
-  await page.key(" ");
-  await page.waitFor(`${lineState(ids.asker)} === "done"`, { label: "the asker at rest" });
-  check(
-    "a thread whose brief checked clean is done, with the mark, and not in the queue",
-    (await page.eval(briefMark(ids.asker))) === "clean" && (await page.eval(queued(ids.asker))) === null,
-    `${await page.eval(briefMark(ids.asker))} / ${await page.eval(queued(ids.asker))}`,
-  );
+  if (sample.expect === "clean") {
+    // -- a clean brief does not enter the queue --
+    await page.waitFor(`${lineEl(ids.asker)}?.dataset.cowReply === ""`, { label: "the fixture's reply on its line", timeout: 60_000 });
+    check(
+      "a clean brief holds nothing back: the unread reply is on the line and queued as a reply until Space",
+      (await page.eval(lineState(ids.asker))) === "wants" && ((await page.eval(queued(ids.asker))) ?? "").startsWith("replied to you: ") && (await page.eval(briefMark(ids.asker))) === "clean",
+      `${await page.eval(lineState(ids.asker))} / ${await page.eval(queued(ids.asker))} / ${await page.eval(briefMark(ids.asker))}`,
+    );
+    await select(ids.asker);
+    await page.key(" ");
+    await page.waitFor(`${lineState(ids.asker)} === "done"`, { label: "the asker at rest" });
+    check(
+      "a thread whose brief checked clean is done, with the mark, and not in the queue",
+      (await page.eval(briefMark(ids.asker))) === "clean" && (await page.eval(queued(ids.asker))) === null,
+      `${await page.eval(briefMark(ids.asker))} / ${await page.eval(queued(ids.asker))}`,
+    );
 
-  // -- a clean brief opens as it always did: no "Needs you", nothing folded --
-  await page.key("b");
-  await page.waitFor(`${sheet}?.dataset.cowSheet === "${ids.asker}" && !!${sheet}.querySelector("[data-cow-brief-check]")`, { label: "the clean brief" });
-  const cleanSheet = JSON.parse(
-    await page.eval(`JSON.stringify({
-      needs: !!${sheet}.querySelector("[data-cow-brief-needs-you]"),
-      rest: !!${sheet}.querySelector('[data-cow-brief-kind="rest"]'),
-      sections: [...${sheet}.querySelectorAll("[data-cow-brief-section]")].map((head) => head.dataset.cowBriefSection),
-      items: [...${sheet}.querySelectorAll("[data-cow-brief-item]")].map((item) => item.dataset.cowBriefItem),
-    })`),
-  );
-  check(
-    "a clean brief opens as before: no Needs you block, nothing folded, its claims and summary in place",
-    !cleanSheet.needs && !cleanSheet.rest && cleanSheet.sections[0] === "disputes" && cleanSheet.sections.includes("claims") && cleanSheet.sections.includes("summary") && cleanSheet.items.includes("claim:retries"),
-    JSON.stringify(cleanSheet),
-  );
-  await page.key("q");
-  await page.waitFor(`!${sheet}`, { label: "the clean brief closing" });
+    // -- a clean brief opens as it always did: no "Needs you", nothing folded --
+    await page.key("b");
+    await page.waitFor(`${sheet}?.dataset.cowSheet === "${ids.asker}" && !!${sheet}.querySelector("[data-cow-brief-check]")`, { label: "the clean brief" });
+    const cleanSheet = JSON.parse(
+      await page.eval(`JSON.stringify({
+        needs: !!${sheet}.querySelector("[data-cow-brief-needs-you]"),
+        rest: !!${sheet}.querySelector('[data-cow-brief-kind="rest"]'),
+        sections: [...${sheet}.querySelectorAll("[data-cow-brief-section]")].map((head) => head.dataset.cowBriefSection),
+        items: [...${sheet}.querySelectorAll("[data-cow-brief-item]")].map((item) => item.dataset.cowBriefItem),
+      })`),
+    );
+    check(
+      "a clean brief opens as before: no Needs you block, nothing folded, its claims and summary in place",
+      !cleanSheet.needs && !cleanSheet.rest && cleanSheet.sections[0] === "disputes" && cleanSheet.sections.includes("claims") && cleanSheet.sections.includes("summary") && cleanSheet.items.includes("claim:retries"),
+      JSON.stringify(cleanSheet),
+    );
+    await page.key("q");
+    await page.waitFor(`!${sheet}`, { label: "the clean brief closing" });
+  } else {
+    // -- the checker disputed the sample: the dispute is the person's, and the reply waits behind it until the brief is read --
+    console.log("NOT RUN live: the clean-brief page checks, since the checker disputed the sample this run; test/brief-verdict.test.ts replays the clean page");
+    await waitForThread(ids.asker, (t) => t.status === "idle", "the asker idle after its answers");
+    await page.waitFor(`${lineState(ids.asker)} === "wants" && (${queued(ids.asker)} ?? "").startsWith("brief: ")`, { label: "the disputed sample waiting on its line", timeout: 60_000 }).catch(() => undefined);
+    check(
+      "a thread whose brief the checker disputed wants you on the brief: the disputed mark, in the queue, and its reply held behind it",
+      (await page.eval(lineState(ids.asker))) === "wants" &&
+        (await page.eval(briefMark(ids.asker))) === "disputed" &&
+        / disputed/.test((await page.eval(queued(ids.asker))) ?? "") &&
+        (await page.eval(`${lineEl(ids.asker)}?.dataset.cowReply ?? null`)) === null,
+      `${await page.eval(lineState(ids.asker))} / ${await page.eval(briefMark(ids.asker))} / ${await page.eval(queued(ids.asker))} / reply ${await page.eval(`${lineEl(ids.asker)}?.dataset.cowReply ?? "none"`)}`,
+    );
+    await select(ids.asker);
+    await page.key("b");
+    await page.waitFor(`${sheet}?.dataset.cowSheet === "${ids.asker}" && !!${sheet}.querySelector("[data-cow-brief-needs-you]")`, { label: "the disputed sample's sheet" });
+    // As the sheet lists them: data-cow-brief-need and data-cow-brief-need-item. The expected list comes from the stored verdicts.
+    const sampleNeeds = JSON.parse(await page.eval(`JSON.stringify([...${sheet}.querySelectorAll("[data-cow-brief-need]")].map((need) => (need.dataset.cowBriefNeed + " " + (need.dataset.cowBriefNeedItem ?? "")).trim()))`));
+    check(
+      "the disputed sample opens on Needs you with exactly the disputes its stored verdicts call for, kind and item",
+      sample.needs.length > 0 && JSON.stringify(sampleNeeds) === JSON.stringify(sample.needs),
+      JSON.stringify({ shown: sampleNeeds, expected: sample.needs, said: sample.said }),
+    );
+    await page.key("q");
+    await page.waitFor(`!${sheet}`, { label: "the disputed sample closing" });
+    // Read, the brief stops waiting; the reply it held is now what the line waits on, until Space marks it seen.
+    await page.waitFor(`${lineEl(ids.asker)}?.dataset.cowReply === "" && (${queued(ids.asker)} ?? "").startsWith("replied to you: ")`, { label: "the held reply released onto its line", timeout: 60_000 }).catch(() => undefined);
+    check(
+      "read, the disputed brief keeps its mark and releases the reply: the line still wants you, now for the reply, and is queued as one",
+      (await page.eval(lineState(ids.asker))) === "wants" &&
+        ((await page.eval(queued(ids.asker))) ?? "").startsWith("replied to you: ") &&
+        (await page.eval(briefMark(ids.asker))) === "disputed" &&
+        (await page.eval(`${lineEl(ids.asker)}?.dataset.cowReply ?? null`)) === "" &&
+        (await briefOf(ids.asker)).readAt !== null,
+      `${await page.eval(lineState(ids.asker))} / ${await page.eval(queued(ids.asker))} / ${await page.eval(briefMark(ids.asker))} / reply ${await page.eval(`${lineEl(ids.asker)}?.dataset.cowReply ?? "none"`)}`,
+    );
+    await select(ids.asker);
+    await page.key(" ");
+    await page.waitFor(`${lineState(ids.asker)} === "done" && ${queued(ids.asker)} === null`, { label: "the reply marked seen", timeout: 30_000 }).catch(() => undefined);
+    check(
+      "Space marks the reply seen: the asker is done, out of the queue, its reply gone from the line, and still disputed",
+      (await page.eval(lineState(ids.asker))) === "done" && (await page.eval(queued(ids.asker))) === null && (await page.eval(`${lineEl(ids.asker)}?.dataset.cowReply ?? null`)) === null && (await page.eval(briefMark(ids.asker))) === "disputed",
+      `${await page.eval(lineState(ids.asker))} / ${await page.eval(queued(ids.asker))} / ${await page.eval(briefMark(ids.asker))}`,
+    );
+  }
 
   // -- a check that could not run waits on you, saying why, and opens on what needs you --
   await submitFailing(ids.asker);

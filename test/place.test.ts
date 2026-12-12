@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { draftAsk } from "../src/asks/ask.ts";
+import { parkNow } from "../src/park.ts";
 import { type LeadFacts, createLeadRules, createLeadStore } from "../src/lead-rules.ts";
 import type { Kv } from "../src/kv.ts";
-import { PLACE_STEPS, type PlaceRecord, besideMain, continuesFrom, noticed, openIds, placeMarks, placeRefusal, withPlace } from "../src/place/place.ts";
+import { PLACE_STEPS, type PlaceRecord, type PlaceRole, besideMain, continuesFrom, noticed, openIds, placeMarks, placeRefusal, statusPlace, withPlace } from "../src/place/place.ts";
 import { type PlaceDeps, createPlaces } from "../src/place/service.ts";
 import type { ProjectMark } from "../src/shared.ts";
 import type { ThreadFacts } from "../src/state.ts";
-import { buildOverview } from "../src/tree.ts";
-import { derive } from "../src/state.ts";
+import { statusReport, statusText } from "../src/status.ts";
+import { buildOverview, projectIds } from "../src/tree.ts";
+import { LIMITS, derive } from "../src/state.ts";
+import { activity } from "./fixtures.ts";
 
 function memoryKv(): Kv & { data: Map<string, unknown> } {
   const data = new Map<string, unknown>();
@@ -104,7 +108,7 @@ function world(threads: ThreadFacts[], options: { main?: string; marks?: string[
    */
   const first = (threadId: string, text: string, how: "app" | "agent" | "cli" = "app") =>
     places.dispatch({ threadId, projectId: byId.get(threadId)?.projectId ?? "proj_a", status: "pending", attempt: "start-turn", initiator: "user", senderThreadId: null, origin: how === "app" ? "app" : "cli", text });
-  return { byId, mains, marks, calls, sent, logged, kv, places, first, setEnabled: (on: boolean) => void (enabled = on) };
+  return { byId, mains, marks, calls, sent, logged, kv, deps, places, first, setEnabled: (on: boolean) => void (enabled = on) };
 }
 
 const HANDOFF = (id: string) => `Continue from @thread:${id} with a new provider.\n\nKeep going with the plan.`;
@@ -459,4 +463,181 @@ test("an offer whose new thread or thread before is archived or deleted leaves t
   const archivedNew = all.map((each) => (each.id === "root" ? { ...each, archivedAt: 50 } : each));
   assert.ok(!besideMain(w.places.state(), "main", "proj_a", openIds(archivedNew)).includes("root"), "a root thread offered Main's place, archived: no longer listed under Main");
   assert.equal(placeMarks(w.places.state(), openIds(archivedNew)).has("root"), false);
+});
+
+// ---- consecutive switches ----------------------------------------------------
+
+function switches(role: PlaceRole, fail?: (call: string) => boolean) {
+  const parentThreadId = role === "main" ? null : "root";
+  const w = world([
+    ...(parentThreadId ? [thread(parentThreadId)] : []),
+    thread("first", { title: "Work", parentThreadId, lastReadAt: 1 }), thread("middle", { lastReadAt: 1 }), thread("current"),
+    thread("open", { parentThreadId: "first", status: "active" }),
+    thread("parked", { parentThreadId: "first", parentNotifications: "off" }),
+    thread("stray", { title: "Work", hasPendingInteraction: true }),
+  ], { main: parentThreadId ?? "first", marks: parentThreadId ? ["first"] : [], fail });
+  const take = async (beforeId: string, threadId: string) => {
+    await w.first(threadId, HANDOFF(beforeId));
+    return (await w.places.decide({ beforeId, threadId, answer: "take" }, "key"))!;
+  };
+  const reload = async () => {
+    // The clock is fixed and the titles match. Read the newer record first.
+    const places = createPlaces({ ...w.deps, kv: { ...w.kv, list: async (prefix) => (await w.kv.list(prefix)).reverse() } });
+    await places.load();
+    return places;
+  };
+  return { ...w, take, reload };
+}
+
+function switchedOverview(w: ReturnType<typeof switches>, places: typeof w.places, pending: "ask" | "permission" | null, now = 2000) {
+  const threads = [...w.byId.values()];
+  const main = w.mains.proj_a;
+  const projects = projectIds(threads, w.marks.keys(), main);
+  const state = places.state();
+  const open = openIds(threads);
+  const marks = placeMarks(state, open);
+  const ask = draftAsk({
+    threadId: "first", askedBy: "first", projectId: "proj_a", question: "Which date?",
+    context: null, risk: null, proofs: [], options: [], optionsOnly: false,
+  }, "date", 10, null);
+  assert.ok(ask.ok);
+  const overview = buildOverview(threads, main, (t) => {
+    const permission = t.hasPendingInteraction ? activity({ ask: { kind: "permission", text: "Allow the build?", at: 10 } }) : undefined;
+    const park = t.id === "parked" ? parkNow("later", { kind: "none" }, 10) : null;
+    const raised = pending === "ask" && t.id === "first" ? { asks: [ask.value], brief: null } : null;
+    const attention = { project: projects.has(t.id), main: t.id === main, seenSeq: null };
+    return withPlace(derive(t, permission, now, park, null, null, attention, raised), marks.get(t.id), t.archivedAt !== null);
+  }, now, { note: () => null, todos: () => [], marked: (id) => w.marks.has(id), beside: besideMain(state, main, "proj_a", open) });
+  return { overview, report: statusReport(overview, now, false) };
+}
+
+test("a previous Main stays in Archived only for the usual listing period", async () => {
+  const w = switches("main");
+  await w.take("first", "middle");
+  w.byId.get("first")!.archivedAt = 1200;
+  const last = 1200 + LIMITS.archivedListedMs;
+  for (const now of [last, last + 1]) {
+    const { overview, report } = switchedOverview(w, w.places, null, now);
+    const expected = now === last ? ["first"] : [];
+    assert.deepEqual(overview.archived.map((line) => line.thread.id), expected);
+    assert.deepEqual(report.archived.map((line) => line.id), expected);
+    assert.ok(!overview.unarchived.includes("first"));
+    assert.deepEqual(report.queue, []);
+  }
+});
+
+for (const role of ["main", "project"] as const) {
+  for (const pending of ["ask", "permission"] as const) {
+    test(`${role} keeps the first thread's ${pending} through two switches and archiving the middle thread`, async () => {
+      const w = switches(role);
+      w.byId.get("first")!.hasPendingInteraction = pending === "permission";
+      await w.take("first", "middle");
+      assert.deepEqual(switchedOverview(w, w.places, pending).report.queue.map((line) => line.id), ["first"]);
+      await w.take("middle", "current");
+      const places = await w.reload();
+      for (const archivedAt of [null, 1500]) {
+        w.byId.get("middle")!.archivedAt = archivedAt;
+        const { overview, report } = switchedOverview(w, places, pending);
+        assert.deepEqual(overview.queue.map((line) => line.thread.id), ["first"]);
+        assert.deepEqual(report.queue.map((line) => line.id), ["first"]);
+        assert.match(report.queue[0].doing, pending === "ask" ? /Which date/ : /Allow the build/);
+        assert.equal(report.queue[0].place?.placeTakenBy?.threadId, "middle");
+        assert.deepEqual(report.outside.map((line) => line.id), ["stray"]);
+        assert.deepEqual(report.parked.map((line) => line.id), ["parked"]);
+        assert.ok(report.threads.some((line) => line.id === "open"));
+        assert.equal([...report.threads, ...report.settle].filter((line) => line.id === "middle").length, archivedAt === null ? 1 : 0);
+      }
+      assert.equal(w.byId.get("first")!.parentThreadId, role === "main" ? null : "root");
+      assert.equal(w.byId.get("parked")!.parentNotifications, "off");
+    });
+  }
+
+  test(`${role} identifies both earlier contacts on the current line after ordinary archival`, async () => {
+    const w = switches(role);
+    await w.take("first", "middle");
+    w.byId.get("first")!.archivedAt = 1200;
+    await w.take("middle", "current");
+    w.byId.get("middle")!.archivedAt = 1500;
+    const { overview, report } = switchedOverview(w, await w.reload(), null);
+    assert.deepEqual(overview.archived.map((line) => line.thread.id), ["middle", "first"]);
+    assert.deepEqual(report.archived.map((line) => line.id), ["middle", "first"]);
+    assert.ok(!overview.unarchived.includes("first") && !overview.unarchived.includes("middle"));
+    assert.deepEqual(report.queue, []);
+    const contact = role === "main" ? report.main : report.threads.find((line) => line.id === "current")!;
+    assert.deepEqual(contact.place?.tookPlaceOf, { threadId: "middle", title: "Work", role, state: "done" });
+    assert.deepEqual(contact.place?.previousThreadIds, ["middle", "first"]);
+    assert.match(statusText(report), /Work \(current\).*\(middle\).*· first\]/);
+  });
+
+  test(`${role} refuses stale undo without effects and still undoes the latest switch`, async (t) => {
+    const w = switches(role);
+    await w.take("first", "middle");
+    await w.take("middle", "current");
+    const writes = t.mock.method(w.kv, "set");
+    const deletes = t.mock.method(w.kv, "delete");
+    const changed = t.mock.method(w.deps, "changed");
+    const places = await w.reload();
+    const snapshot = () => structuredClone([w.byId, w.marks, w.mains, w.calls, w.sent, w.logged, w.kv.data, places.state()]);
+    const before = snapshot();
+    const undo = (beforeId: string, threadId: string) => places.decide({ beforeId, threadId, answer: "undo" }, "key");
+    await assert.rejects(undo("first", "middle"), /superseded/);
+    assert.deepEqual(snapshot(), before);
+    assert.equal(writes.mock.callCount(), 0);
+    assert.equal(deletes.mock.callCount(), 0);
+    assert.equal(changed.mock.callCount(), 0);
+    for (const id of ["open", "parked"]) assert.equal(w.byId.get(id)!.parentThreadId, "current");
+
+    assert.equal((await undo("middle", "current"))?.state, "undone");
+    for (const id of ["open", "parked"]) assert.equal(w.byId.get(id)!.parentThreadId, "middle");
+    if (role === "main") assert.equal(w.mains.proj_a, "middle");
+    else assert.deepEqual([...w.marks.keys()], ["first", "middle"]);
+    assert.deepEqual(statusPlace(placeMarks(places.state()).get("middle")!), {
+      tookPlaceOf: { threadId: "first", title: "Work", role, state: "done" },
+    });
+    assert.equal((await undo("first", "middle"))?.state, "undone", "an undone successor no longer blocks undo");
+  });
+}
+
+test("a Main switch stopped after choosing Main keeps pending lines while it waits for finish or undo", async () => {
+  for (const answer of ["finish", "undo"] as const) {
+    let broken = true;
+    const w = switches("main", (call) => broken && call === "send current");
+    await w.take("first", "middle");
+    assert.equal((await w.take("middle", "current")).state, "partial");
+    const places = await w.reload();
+    const { report } = switchedOverview(w, places, "ask");
+    assert.deepEqual(report.queue.map((line) => line.id).sort(), ["current", "first"]);
+    assert.equal(report.main.place?.tookPlaceOf?.state, "partial");
+    assert.equal(report.main.place?.previousThreadIds, undefined);
+    await assert.rejects(places.decide({ beforeId: "first", threadId: "middle", answer: "undo" }, "key"), /superseded/);
+    broken = false;
+    const result = await places.decide({ beforeId: "middle", threadId: "current", answer }, "key");
+    assert.equal(result?.state, answer === "finish" ? "done" : "undone");
+    assert.deepEqual(switchedOverview(w, places, "ask").report.queue.map((line) => line.id), ["first"]);
+  }
+});
+
+test("only unambiguous links in the same role and project extend a contact's history", async () => {
+  const w = switches("main");
+  const older = await w.take("first", "middle");
+  const latest = await w.take("middle", "current");
+  const projection = (records: PlaceRecord[]) => {
+    const state = { ...w.places.state(), records };
+    return [besideMain(state, "current", "proj_a"), statusPlace(placeMarks(state).get("current")!).previousThreadIds];
+  };
+  for (const other of [
+    { ...older, projectId: "proj_b" }, { ...older, role: "project" as const },
+    { ...older, state: "undone" as const }, { ...older, state: "partial" as const, done: [] },
+    { ...older, threadId: "stray" },
+  ]) assert.deepEqual(projection([latest, other]), [["middle"], undefined]);
+  const unrelated = { ...older, threadId: "stray", beforeId: "current", projectId: "proj_b" };
+  assert.deepEqual(projection([older, unrelated, latest]), [["middle", "first"], ["middle", "first"]]);
+  const interrupted: PlaceRecord = { ...older, state: "partial", done: ["role"] };
+  assert.deepEqual(projection([latest, interrupted]), [["middle", "first"], undefined]);
+  const conflict = { ...older, beforeId: "stray" };
+  for (const pair of [[conflict, older], [older, conflict]]) assert.deepEqual(projection([latest, ...pair]), [["middle"], undefined]);
+  const cycle = { ...older, threadId: "first", beforeId: "current" };
+  assert.deepEqual(projection([older, cycle, latest]), [["middle", "first"], undefined]);
+  assert.deepEqual(besideMain(w.places.state(), "current", "proj_b"), []);
+  assert.deepEqual(besideMain(w.places.state(), "current", "proj_a", new Set(["first", "current"])), ["middle", "first"]);
 });

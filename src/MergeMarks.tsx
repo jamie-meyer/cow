@@ -1,45 +1,97 @@
-// Merge-readiness on the page: on a finished worker's line, whether its
-// branch still merges into its base. The facts come from cow's server (see
-// merge/backend.ts), which works them out read-only on the checkout's
-// machine and says when one changed; the page only reads them.
-
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+// Only the existing read-only merge watch supplies the page's trial results.
+// Opening a snapshot in the reader starts no work and marks nothing read.
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { type PluginSidebarThread, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import type { mergeRpcContract } from "./merge/backend.ts";
+import { CHECK_MS, checkoutScope, trialText } from "./merge/evidence.ts";
+import { type MergePage, elapsed, pageClock, pageView, readPage, scopePage } from "./merge/page.ts";
 import { MERGE_CHANGED, type MergeFacts, mergeLineText } from "./merge/text.ts";
 
-/** The page asks again this often: the server looks at an environment's tips at most every 30 seconds. */
-const READ_EVERY_MS = 30_000;
+type Found = Readonly<Record<string, MergeFacts>>;
+export const MergeContext = createContext<{ facts: Found; open: (content: string) => void }>({ facts: {}, open: () => undefined });
 
-/** Each of these threads' facts, as last read. `threadIds` are the finished workers on the page. */
-export function useMerge(threadIds: readonly string[]): Readonly<Record<string, MergeFacts>> {
+/** Each finished worker's facts, only while still looking at the same checkout. */
+export function useMerge(threadIds: readonly string[], sidebar: ReadonlyMap<string, PluginSidebarThread>): Found {
   const rpc = useRpc<typeof mergeRpcContract>();
-  const [found, setFound] = useState<Readonly<Record<string, MergeFacts>>>({});
-  const key = [...threadIds].sort().join(",");
-  const ids = useRef<readonly string[]>(threadIds);
-  ids.current = threadIds;
+  const wanted = threadIds.slice(0, 500).sort().map((id) => {
+    const thread = sidebar.get(id);
+    const env = thread?.environment;
+    const host = thread?.host;
+    return { id, scope: env?.id && host?.id && env.path ? checkoutScope(env.id, host.id, env.path) : null };
+  });
+  const key = JSON.stringify(wanted);
+  const [found, setFound] = useState<{ key: string; page: MergePage }>({ key, page: new Map() });
   const request = useRef(0);
-  const reload = useCallback(() => {
-    const asked = ids.current;
-    if (asked.length === 0) return setFound({});
+  const active = found.key === key ? found.page : scopePage(wanted, found.page);
+  if (found.key !== key) {
+    ++request.current;
+    setFound({ key, page: active });
+  }
+  const current = useRef({ key, wanted, page: active });
+  current.current = { key, wanted, page: active };
+  const reload = useCallback(async () => {
+    const { key, wanted, page } = current.current;
     const seq = ++request.current;
-    rpc.call("merge_read", { threadIds: asked.slice(0, 500) }).then(
-      (got) => seq === request.current && setFound(got),
-      () => undefined,
-    );
+    if (!wanted.length) return;
+    const next = await readPage(wanted, page, () => rpc.call("merge_read", { threadIds: wanted.map(({ id }) => id) }));
+    if (seq === request.current && key === current.current.key) setFound({ key, page: next });
   }, [rpc]);
   useEffect(() => {
-    reload();
+    void reload();
     const every = setInterval(() => {
-      if (document.visibilityState !== "hidden") reload();
-    }, READ_EVERY_MS);
+      if (document.visibilityState !== "hidden") void reload();
+    }, CHECK_MS);
     return () => clearInterval(every);
   }, [reload, key]);
   useRealtime(MERGE_CHANGED, reload);
-  return found;
+
+  // Expire on screen even if a request hangs or a realtime event is missed.
+  // This timer only repaints. It never calls the service.
+  const rendered = pageClock();
+  const { shown, next } = pageView(active, rendered);
+  const [revision, repaint] = useState(0);
+  useEffect(() => {
+    if (Number.isFinite(next)) {
+      const timer = setTimeout(() => repaint((n) => n + 1), Math.max(0, next - elapsed(rendered, pageClock())));
+      return () => clearTimeout(timer);
+    }
+  }, [next, active, revision]);
+  return shown;
 }
 
-/** On the line: quiet when it merges cleanly or is not known, loud for a conflict. Nothing when there is nothing to say. */
+function TrialButton({ facts, label, title }: { facts?: MergeFacts; label: string; title?: string }) {
+  const { open } = useContext(MergeContext);
+  return (
+    <button
+      type="button"
+      className="cow-trial"
+      data-cow-hint=""
+      data-cow-trial=""
+      tabIndex={-1}
+      title={title ?? "Show cow’s trial merge details · f for hints"}
+      onMouseDown={(event) => event.preventDefault()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        open(trialText(facts, Date.now()).content);
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+export function TrialLink({ threadId, from }: { threadId: string; from: "brief" | "ask" | "checkout" }) {
+  const facts = useContext(MergeContext).facts[threadId];
+  return (
+    <span className="cow-trial-link">
+      <TrialButton facts={facts} label={`cow trial merge · ${trialText(facts, Date.now()).label} ›`} />
+      {from !== "checkout" ? ` · This ${from} has no confirmed revision. Only the checkout’s commits are compared.` : ""}
+    </span>
+  );
+}
+
+/** Quiet when clean or not known, loud for a conflict. */
 export function MergeMark({ facts }: { facts: MergeFacts | undefined }) {
   const said = mergeLineText(facts);
   if (said === null || facts === undefined) return null;
@@ -52,7 +104,7 @@ export function MergeMark({ facts }: { facts: MergeFacts | undefined }) {
       data-cow-merge-behind={facts.behind ?? undefined}
       title={`${said.title} · shown only: cow never merges`}
     >
-      {said.text}
+      <TrialButton facts={facts} title={`${said.title} · f for trial merge details`} label={said.text} />
       {" · "}
     </Tag>
   );

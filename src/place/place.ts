@@ -258,13 +258,44 @@ export interface PlaceState {
 export const NO_PLACES: PlaceState = { enabled: true, offers: [], records: [] };
 
 /** What a line carries about places: an open offer, a place it took (or began to), or its own place taken by another. */
-export type PlaceMark = { kind: "offer"; offer: PlaceOffer } | { kind: "took"; record: PlaceRecord } | { kind: "taken"; record: PlaceRecord };
+export type PlaceMark =
+  | { kind: "offer"; offer: PlaceOffer }
+  | { kind: "took"; record: PlaceRecord; previousThreadIds?: string[] }
+  | { kind: "taken"; record: PlaceRecord };
 
 /** The ids of the threads that are not archived (a deleted one is not listed at all). */
 export const openIds = (threads: readonly { id: string; archivedAt: number | null }[]): Set<string> => new Set(threads.filter((thread) => thread.archivedAt === null).map((thread) => thread.id));
 
 /** Whether an offer is still one to show: both its threads open, when that is known. */
 const live = (offer: PlaceOffer, open?: ReadonlySet<string>): boolean => offer.answer === null && (open === undefined || (open.has(offer.threadId) && open.has(offer.beforeId)));
+
+/** Follow the recorded links backwards, newest first. Archiving a thread leaves its link intact. */
+function contactLinks(records: readonly PlaceRecord[]) {
+  const byThread = new Map<string, PlaceRecord | null>();
+  for (const record of records) {
+    if (record.state === "undone" || !record.done.includes("role")) continue;
+    const other = byThread.get(record.threadId);
+    // A thread takes one place. Conflicting records leave its predecessor unknown.
+    if (other === undefined) byThread.set(record.threadId, record);
+    else if (other && (other.beforeId !== record.beforeId || other.role !== record.role || other.projectId !== record.projectId)) byThread.set(record.threadId, null);
+  }
+  const get = (threadId: string, role: PlaceRole, projectId: string) => {
+    const move = byThread.get(threadId);
+    return move?.role === role && move.projectId === projectId ? move : null;
+  };
+  const previous = (threadId: string, role: PlaceRole, projectId: string): string[] => {
+    const ids: string[] = [];
+    const seen = new Set([threadId]);
+    let move = get(threadId, role, projectId);
+    while (move && !seen.has(move.beforeId)) {
+      ids.push(move.beforeId);
+      seen.add(move.beforeId);
+      move = get(move.beforeId, role, projectId);
+    }
+    return ids;
+  };
+  return { get, previous };
+}
 
 /**
  * Thread id to its mark. A record taken back marks nothing; an open offer is
@@ -274,9 +305,14 @@ const live = (offer: PlaceOffer, open?: ReadonlySet<string>): boolean => offer.a
  */
 export function placeMarks(state: PlaceState, open?: ReadonlySet<string>): Map<string, PlaceMark> {
   const marks = new Map<string, PlaceMark>();
+  const completed = state.records.filter((record) => record.state === "done");
+  const links = contactLinks(completed);
+  // Only the current contact needs the full history, not every intermediate line.
+  const replaced = new Set(completed.map((record) => links.get(record.beforeId, record.role, record.projectId)));
   for (const record of state.records) {
     if (record.state === "undone") continue;
-    marks.set(record.threadId, { kind: "took", record });
+    const ids = record.state === "done" && !replaced.has(record) ? links.previous(record.threadId, record.role, record.projectId) : [];
+    marks.set(record.threadId, { kind: "took", record, ...(ids.length > 1 ? { previousThreadIds: ids } : {}) });
     if (!marks.has(record.beforeId)) marks.set(record.beforeId, { kind: "taken", record });
   }
   if (state.enabled) for (const offer of state.offers) if (live(offer, open) && !marks.has(offer.threadId)) marks.set(offer.threadId, { kind: "offer", offer });
@@ -291,10 +327,10 @@ export function placeMarks(state: PlaceState, open?: ReadonlySet<string>): Map<s
  * one replaced, with whatever still waits on it.
  */
 export function besideMain(state: PlaceState, mainId: string, projectId: string, open?: ReadonlySet<string>): string[] {
-  const ids: string[] = [];
-  for (const record of state.records) {
-    if (record.role === "main" && record.threadId === mainId && record.state !== "undone" && record.done.includes("role")) ids.push(record.beforeId);
-  }
+  // Even a move stopped part-way can already have changed Main.
+  const links = contactLinks(state.records);
+  // Only offers require open threads. The overview files recent previous Mains under Archived.
+  const ids = links.previous(mainId, "main", projectId);
   if (state.enabled) for (const offer of state.offers) if (live(offer, open) && offer.projectId === projectId && offer.threadId !== mainId) ids.push(offer.threadId);
   return [...new Set(ids)];
 }
@@ -313,6 +349,8 @@ export interface StatusPlace {
   offer?: { threadId: string; title: string; role: PlaceRole };
   /** It took the place of this thread; "partial": it stopped part-way, and the person finishes or undoes it on the page. */
   tookPlaceOf?: { threadId: string; title: string; role: PlaceRole; state: "done" | "partial" };
+  /** After consecutive completed moves, all previous contacts, starting with tookPlaceOf. */
+  previousThreadIds?: string[];
   /** Its place was taken by this thread: what waited on it stays on its own line. */
   placeTakenBy?: { threadId: string; role: PlaceRole; state: "done" | "partial" };
 }
@@ -320,13 +358,19 @@ export interface StatusPlace {
 export function statusPlace(mark: PlaceMark): StatusPlace {
   if (mark.kind === "offer") return { offer: { threadId: mark.offer.beforeId, title: mark.offer.beforeTitle, role: mark.offer.role } };
   const state = mark.record.state === "done" ? "done" : "partial";
-  if (mark.kind === "took") return { tookPlaceOf: { threadId: mark.record.beforeId, title: mark.record.was.beforeTitle, role: mark.record.role, state } };
+  if (mark.kind === "took") return {
+    tookPlaceOf: { threadId: mark.record.beforeId, title: mark.record.was.beforeTitle, role: mark.record.role, state },
+    ...(mark.previousThreadIds ? { previousThreadIds: mark.previousThreadIds } : {}),
+  };
   return { placeTakenBy: { threadId: mark.record.threadId, role: mark.record.role, state } };
 }
 
 export function statusPlaceText(place: StatusPlace): string {
   if (place.offer) return `[offered to take the place of “${place.offer.title}” (${place.offer.threadId}), ${roleText(place.offer.role)}: the person answers on cow's page]`;
-  if (place.tookPlaceOf) return `[${place.tookPlaceOf.state === "done" ? "took" : "began to take, and stopped part-way:"} the place of “${place.tookPlaceOf.title}” (${place.tookPlaceOf.threadId}), ${roleText(place.tookPlaceOf.role)}]`;
+  if (place.tookPlaceOf) {
+    const earlier = place.previousThreadIds ? ` [earlier contacts, newest first · ${place.previousThreadIds.slice(1).join(", ")}]` : "";
+    return `[${place.tookPlaceOf.state === "done" ? "took" : "began to take, and stopped part-way:"} the place of “${place.tookPlaceOf.title}” (${place.tookPlaceOf.threadId}), ${roleText(place.tookPlaceOf.role)}]${earlier}`;
+  }
   if (place.placeTakenBy) return `[its place was ${place.placeTakenBy.state === "done" ? "" : "partly "}taken by ${place.placeTakenBy.threadId}]`;
   return "";
 }

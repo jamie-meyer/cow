@@ -378,6 +378,12 @@ export function createPlaces(deps: PlaceDeps) {
         if (answer === "undo") {
           const record = records.get(threadId);
           if (!record || record.beforeId !== beforeId || record.state === "undone") throw new Refusal("not_found", "there is nothing to take back: no place was taken by this thread");
+          // An older page can still offer undo after the children have moved on.
+          for (const next of records.values()) {
+            if (next.beforeId === threadId && next.state !== "undone" && next.done.includes("role")) {
+              throw new Refusal("superseded", "cannot undo this move because a later switch superseded it");
+            }
+          }
           const after = await undo(record);
           await deps.log({ threadId, beforeId, answer, what: summary(after) }, by);
           return after;

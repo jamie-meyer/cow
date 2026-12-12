@@ -195,6 +195,10 @@ const STATE_BADGE: Record<string, CardBadge> = {
   closed: { text: "closed", tone: "muted" },
 };
 
+function badgeForState(badges: Record<string, CardBadge | null>, state: unknown): CardBadge | null {
+  return typeof state === "string" && Object.hasOwn(badges, state) ? badges[state] : null;
+}
+
 /** The pull-request plugin's answer for one environment, as a section; null when it has none. */
 export function pullRequestSection(answer: unknown, environmentId: string): CardSection | null {
   const entry = record(record(answer)?.[environmentId]);
@@ -203,11 +207,11 @@ export function pullRequestSection(answer: unknown, environmentId: string): Card
   const number = num(pr?.number);
   const title = plain(pr?.title, CARD_LIMITS.text);
   if (!pr || number === null || title === null) return null;
-  const badges = [
-    STATE_BADGE[String(pr.state)] ?? null,
-    CHECK_BADGE[String(record(pr.checks)?.state)] ?? null,
-    REVIEW_BADGE[String(record(pr.review)?.state)] ?? null,
-  ].filter((badge): badge is CardBadge => badge !== null);
+  // The plugin reports aggregate checks without identifying the checked commit.
+  const checks = badgeForState(CHECK_BADGE, record(pr.checks)?.state);
+  const badges = [badgeForState(STATE_BADGE, pr.state), checks, badgeForState(REVIEW_BADGE, record(pr.review)?.state)].filter(
+    (badge): badge is CardBadge => badge !== null,
+  );
   const row: CardRow = { text: `#${number} ${title}` };
   const url = safeUrl(pr.url);
   if (url !== null) row.url = url;
@@ -215,7 +219,7 @@ export function pullRequestSection(answer: unknown, environmentId: string): Card
   const head = str(pr.headRefName);
   const base = str(pr.baseRefName);
   if (head !== null && base !== null) row.detail = plain(`${head} → ${base}`, CARD_LIMITS.detail) ?? undefined;
-  return { title: "Pull request", rows: [row] };
+  return { title: checks ? "PR · checked commit unknown" : "Pull request", rows: [row] };
 }
 
 /**

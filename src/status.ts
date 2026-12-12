@@ -336,7 +336,7 @@ export function statusText(report: StatusReport): string {
   const { main, omitted } = report;
   const waiting = report.queue.length + omitted.queue;
   const out: string[] = [
-    `Main: ${main.title} (${main.id})${main.unread ? " [unread]" : ""} · ${main.label} ${main.inState}${main.doing ? ` · ${main.doing}` : ""}${main.note !== null ? nextOf(main) : ""}${holds(main)}`,
+    `Main: ${main.title} (${main.id})${main.unread ? " [unread]" : ""} · ${main.label} ${main.inState}${main.doing ? ` · ${main.doing}` : ""}${main.note !== null ? nextOf(main) : ""}${holds(main)}${main.place?.previousThreadIds ? `  ${statusPlaceText(main.place)}` : ""}`,
     ...main.todo.map((title, index) => `    not started ${index + 1}: ${title}`),
     "",
     `Waiting on the user (${waiting})`,

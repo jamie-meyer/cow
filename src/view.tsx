@@ -40,7 +40,7 @@ import type { Refusal } from "./refusal.ts";
 import { type Signer, useSigner } from "./signing/page.ts";
 import { UsageLine, UsageNotice, useLimits } from "./UsageLine.tsx";
 import { LiveDollars, WatchMark, WatchNoticeItem, useWatch } from "./WatchMarks.tsx";
-import { MergeMark, useMerge } from "./MergeMarks.tsx";
+import { MergeContext, MergeMark, useMerge } from "./MergeMarks.tsx";
 import { type MergeFacts, asksAboutMerging, conflictNote } from "./merge/text.ts";
 import type { LiveFigure } from "./watch-backend.ts";
 import type { Finding } from "./progress.ts";
@@ -1828,7 +1828,8 @@ function OverviewScreen({
         : [],
     [overview],
   );
-  const merge = useMerge(mergeIds);
+  const sidebarIndex = useSidebarIndex();
+  const merge = useMerge(mergeIds, sidebarIndex);
   /** A conflict the person should know of before they say merge: beside a brief waiting for them, or an ask about merging. */
   const conflictFor = (line: Line): string | null => {
     const note = conflictNote(merge[line.thread.id]);
@@ -1846,7 +1847,6 @@ function OverviewScreen({
       () => setMessage("usage notice acknowledged"),
       (cause: unknown) => setMessage(`not acknowledged: ${cause instanceof Error ? cause.message : String(cause)}`),
     );
-  const sidebarIndex = useSidebarIndex();
   /** What other plugins offer for the selected line, as its probe last reported. */
   const [otherRows, setOtherRows] = useState<{ threadId: string; rows: ActionRow[] }>({ threadId: "", rows: [] });
   const reportRows = useCallback((threadId: string, rows: ActionRow[]) => setOtherRows({ threadId, rows }), []);
@@ -2166,11 +2166,17 @@ function OverviewScreen({
     if (file.source?.kind === "host" || file.path.startsWith("/")) reader.open({ kind: "path", threadId, path: file.path, lines: null });
     else reader.open({ kind: "rooted", threadId, environmentId: file.source?.environmentId ?? null, root: file.source?.kind === "storage" ? "storage" : "workspace", relPath: file.path, lines: null });
   });
+  const trialFocus = useRef<HTMLInputElement | null>(null);
   const reader = useReader({
     sdk,
     titleOf: (id) => titles.get(id) ?? "a thread that is not on this page",
     startHints: () => hintsRef.current(),
-    onClose: focusOverview,
+    onClose: () => {
+      const field = trialFocus.current;
+      trialFocus.current = null;
+      if (field?.isConnected && !field.disabled) field.focus({ preventScroll: true });
+      else focusOverview();
+    },
     notify: (text) => setMessage(text),
     openInPanel: (file: FileRef, line) => {
       const target =
@@ -2195,6 +2201,11 @@ function OverviewScreen({
       return opened;
     },
   });
+  const openTrial = (content: string) => {
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement && field.closest("[data-cow-ask-card]")) trialFocus.current = field;
+    reader.open({ kind: "text", threadId: null, title: "Trial merge · snapshot", content });
+  };
   const readerRef = useRef(reader);
   readerRef.current = reader;
   // Workspace files: their notices in the queue, their review in the reader, and W's sheet.
@@ -2817,6 +2828,7 @@ function OverviewScreen({
       tabIndex={-1}
       ref={rootRef}
     >
+      <MergeContext.Provider value={{ facts: merge, open: openTrial }}>
       {selectedLine ? <ActionsProbe key={selectedLine.thread.id} facts={selectedLine.thread} sidebar={sidebarIndex.get(selectedLine.thread.id)} onRows={reportRows} /> : null}
       <div className="cow-app">
         <header className="cow-head">
@@ -3526,6 +3538,7 @@ function OverviewScreen({
       {help ? <Help onClose={() => setHelp(false)} /> : null}
       {workspaceSheet.node}
       {ledgerOpen ? <LedgerSheet data={ledger} titleOf={(id) => titles.get(id) ?? threads.find((thread) => thread.id === id)?.title ?? null} onClose={() => setLedgerOpen(false)} by={ledgerBy} mainId={main.thread.id} /> : null}
+      </MergeContext.Provider>
     </div>
   );
 }

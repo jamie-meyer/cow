@@ -21,6 +21,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { FIXED, detachedEnv, gitEnv, uncommitted } from "../clone/git.ts";
+import { HISTORY, TRIAL_ARGS, type Trial, fullOid, trialFor } from "./evidence.ts";
 import type { MergeFacts } from "./text.ts";
 
 export type { MergeFacts };
@@ -153,6 +154,7 @@ const blank = (now: number, clone: boolean): MergeFacts => ({
   at: now,
   checkedAt: now,
   clone,
+  trial: null,
 });
 
 /** The local branch to merge into: bb's base branch when it is there, else the default branch, as found locally. */
@@ -220,6 +222,7 @@ export async function workOut(input: MergeInput, known: MergeFacts | null, deps:
     if (!clone && base === branch) return none("it is on the base branch itself", { branch, head, base });
     const baseTip = heads.get(base)!;
     const tips = { branch, head, base, baseTip };
+    if (!fullOid(head) || !fullOid(baseTip) || head.length !== baseTip.length) return unknown("git did not give two full commit ids");
 
     // A clone's base is in another repository: its objects are borrowed, read-only, for every command after this one.
     let sourceObjects: string | null = null;
@@ -239,7 +242,9 @@ export async function workOut(input: MergeInput, known: MergeFacts | null, deps:
     };
 
     // Neither tip has moved: the answer stands.
-    if (known && known.state !== "unknown" && known.head === head && known.baseTip === baseTip && known.base === base && known.branch === branch) {
+    const same = known && known.clone === clone && known.head === head && known.baseTip === baseTip && known.base === base && known.branch === branch;
+    const previous = same && (known.reportedAt ?? known.checkedAt) <= now ? trialFor(known, now) : null;
+    if (same && known.state !== "unknown" && (previous || (known.state === "none" && known.trial === null))) {
       const reused: MergeFacts = { ...known, checkedAt: now };
       if (known.state === "clean" || known.state === "conflict") reused.dirty = await dirty();
       if (signal.aborted) return unknown("timed out", tips);
@@ -262,10 +267,30 @@ export async function workOut(input: MergeInput, known: MergeFacts | null, deps:
       const detached = detachedEnv(head.length === 64 ? "sha256" : "sha1");
       if (detached === null) return unknown("cow's empty git folder could not be made in its host data folder, so the trial merge was not run", counted);
       const env = { ...detached, GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates };
-      const merged = await git(input.path, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", baseTip, head], env);
-      if (merged.code !== 0 && merged.code !== 1) return unknown(`git merge-tree failed: ${firstLine(merged.stderr) || `exit ${merged.code}`}`, counted);
+      if (signal.aborted) return unknown("timed out", counted);
+      const at = deps.now();
+      const record = (result: Trial["attempts"][number]["result"]) => {
+        const run = { at, ms: Math.max(0, deps.now() - at), result };
+        out.trial = { baseTip, head, attempts: [...(previous?.attempts ?? []), run].slice(-HISTORY) };
+      };
+      Object.assign(out, counted);
+      let merged: GitResult;
+      try {
+        merged = await git(input.path, [...TRIAL_ARGS, baseTip, head], env);
+      } catch {
+        record(signal.aborted ? "timeout" : "failed");
+        return unknown("git merge-tree failed");
+      }
+      if (signal.aborted || (merged.code !== 0 && merged.code !== 1)) {
+        record(signal.aborted ? "timeout" : "failed");
+        return unknown(`git merge-tree failed: ${firstLine(merged.stderr) || `exit ${merged.code}`}`);
+      }
       const [tree, ...rest] = merged.stdout.split("\0");
-      if (!tree || !/^[0-9a-f]{40,64}$/.test(tree.trim())) return unknown("git merge-tree said something else", counted);
+      if (!fullOid(tree) || tree.length !== head.length || rest.pop() !== "" || (merged.code === 0 ? rest.length !== 0 : rest.length === 0 || rest.includes(""))) {
+        record("invalid");
+        return unknown("git merge-tree said something else");
+      }
+      record(merged.code === 0 ? "clean" : "conflict");
       if (merged.code === 0) {
         // Its changes are in the base already, by another way than these commits (a squash, say): nothing to merge.
         const baseTree = await git(input.path, ["rev-parse", `${baseTip}^{tree}`], env);
@@ -294,7 +319,8 @@ export async function workOutBounded(locks: RepoLocks, input: MergeInput, known:
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ms);
     try {
-      const facts = await workOut(input, known, deps, controller.signal);
+      const result = await workOut(input, known, deps, controller.signal);
+      const facts = { ...result, reportedAt: deps.now() };
       return facts.state === "unknown" && facts.why === "timed out" ? { ...facts, why: `timed out after ${Math.round(ms / 1000)} s` } : facts;
     } finally {
       clearTimeout(timer);

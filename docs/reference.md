@@ -546,7 +546,9 @@ its section out.
 
 - *Pull request*, from the GitHub pull-request plugin (`pullRequests`, for
   the thread's environment): number, title, the branch and its base, and
-  badges for its state, its checks and its review, linking to it.
+  badges for its state, its checks and its review, linking to it. When checks
+  appear, the heading says *PR · checked commit unknown*. The plugin reports
+  their status without saying which commit they cover.
 - *Changed files*, from the git plugin (`status`, for the thread's
   environment): what is committed on the branch and not merged, and what is
   not committed, each path once. The count is in the title; the first five

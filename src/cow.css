@@ -2268,6 +2268,28 @@
 .cow-merge {
   color: var(--cow-muted);
 }
+.cow .cow-trial {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.cow .cow-trial:hover {
+  text-decoration-style: solid;
+}
+.cow-trial-link {
+  flex-basis: 100%;
+  font: 12px/18px var(--cow-sans);
+  color: var(--cow-muted);
+}
+.cow-trial-link .cow-trial {
+  color: var(--cow-ink);
+  font-weight: 600;
+}
 .cow-merge-bad {
   font-weight: 600;
   color: var(--cow-needs);

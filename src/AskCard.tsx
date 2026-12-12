@@ -9,6 +9,8 @@ import { type AskDraft, CONFIRM_WORD, chatDigit, draftAnswer, noGrantWarning } f
 import { MESSAGED_SINCE, capabilityWanted } from "./state.ts";
 import { fileAttribute } from "./reader/trigger.ts";
 import { formatAge } from "./text.ts";
+import { TrialLink } from "./MergeMarks.tsx";
+import { asksAboutMerging } from "./merge/text.ts";
 
 export interface AskState {
   threadId: string;
@@ -128,6 +130,7 @@ export function AskCard({
           Before you say merge: {conflict}. cow never merges.
         </p>
       ) : null}
+      {!ask.capability && asksAboutMerging(ask) ? <TrialLink threadId={state.threadId} from="ask" /> : null}
       <p className="cow-ans-q" data-cow-answer-prompt="">
         {ask.capability ? (
           <>
