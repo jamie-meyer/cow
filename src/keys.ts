@@ -2,6 +2,7 @@
 // elements on screen can take a hint.
 
 import { keyReleased, whilePressing } from "./scroll.ts";
+import type { QueueView } from "./queue.ts";
 import type { Verb } from "./verbs.ts";
 
 /** What a key asks for in normal mode. */
@@ -55,7 +56,11 @@ export type Command =
   /** Open the workspaces sheet. */
   | { kind: "workspaces" }
   /** Bring the selected clone thread's work back to its sources. */
-  | { kind: "bring-back" };
+  | { kind: "bring-back" }
+  /** Show one view of the queue: All, Decide, Review or Explore. */
+  | { kind: "view"; view: QueueView }
+  /** Save the selected thread for later in Explore, with a reason; on a saved one, take the save off. */
+  | { kind: "save" };
 
 /** The key map as the legend shows it: grouped by what the person is doing. */
 export const KEY_GROUPS: readonly { title: string; keys: readonly { keys: string; does: string }[] }[] = [
@@ -69,6 +74,18 @@ export const KEY_GROUPS: readonly { title: string; keys: readonly { keys: string
       { keys: "1 to 9", does: "jump to that entry in the queue" },
       { keys: "/", does: "filter: type to narrow the page to matching lines; Ctrl+n, Ctrl+p or arrows move, Enter keeps the line, shown and unfolded so j reaches what is under it, Esc cancels" },
       { keys: "f", does: "letter hints on every line, action, link and button in view, the chat's included; again for a menu it opened. A hint on a file opens it in the reader, and one on a link to a thread opens that thread in the pane" },
+    ],
+  },
+  {
+    title: "The queue's views",
+    keys: [
+      { keys: "0", does: "All: the whole queue, every notice and numbered entry in its order, as it always was; the page starts here. The number of an entry that waits on a choice of yours is bold, in the colour of what needs you" },
+      { keys: "D", does: "Decide: only what waits on a choice of yours (asks, questions and permission requests, refusals, failures, briefs with disputes, offers, parked work and reminders that came back, workspace files, held clones, keys, worker caps, and anything the page cannot place), each with why it waits and the key that deals with it" },
+      { keys: "R", does: "Review: replies to read and things to acknowledge, with no choice in them; then, apart, replies you have not read outside the queue, which ask nothing" },
+      { keys: "E", does: "Explore: the threads you saved for later, each with your reason. Empty until you save one" },
+      { keys: "Tab in a view", does: "in Decide, Review or Explore: the next entry of that view only, notices included (Shift+Tab the previous); a line's entry moves the cursor to its line. Enter then opens what the entry leads to, and Space acknowledges what Space acknowledges anywhere. Moving never opens a chat or marks anything seen. Numbers 1 to 9 stay the queue's own numbers in every view. Esc, with no chat or card open, goes back to All" },
+      { keys: "S", does: "save the selected thread for later: type why, then Enter. It is listed in Explore, kept in this browser for this project, and nothing about the thread changes. On a saved thread, or a save in Explore, S takes the save off. In Explore, Enter opens the saved thread's chat" },
+      { keys: "(controls)", does: "the queue's controls at the side show each view and its count: a click or its hint (f) shows that view. Review counts what waits on you, then +n unread that asks nothing. 0 always goes back to All" },
     ],
   },
   {
@@ -258,6 +275,16 @@ export class KeyReader {
         return { kind: "ask", by: shift ? -1 : 1 };
       case "?":
         return { kind: "help" };
+      case "0":
+        return { kind: "view", view: "all" };
+      case "D":
+        return { kind: "view", view: "decide" };
+      case "R":
+        return { kind: "view", view: "review" };
+      case "E":
+        return { kind: "view", view: "explore" };
+      case "S":
+        return { kind: "save" };
       default:
         return /^[1-9]$/.test(key) ? { kind: "ask-number", number: Number(key) } : null;
     }

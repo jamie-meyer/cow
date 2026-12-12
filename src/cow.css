@@ -579,6 +579,101 @@
   color: var(--cow-muted);
   font-size: 13px;
 }
+
+/* the queue's views: one control each, with its key and its count */
+.cow-qviews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 2px 0 2px;
+}
+.cow .cow-qview {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 0 3px 1px;
+  color: var(--cow-muted);
+  font: 11.5px/17px var(--cow-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cow .cow-qview:hover {
+  color: var(--cow-ink);
+}
+.cow .cow-qview kbd {
+  margin-right: 3px;
+}
+.cow .cow-qview b {
+  margin-left: 4px;
+  font: 600 11px var(--cow-sans);
+  color: var(--cow-faint);
+}
+.cow .cow-qview.cow-hot b {
+  color: var(--cow-needs);
+}
+.cow .cow-qview.cow-on {
+  color: var(--cow-ink);
+  border-bottom-color: var(--cow-needs);
+}
+.cow-qpanel {
+  display: contents;
+}
+/* an entry that waits on a decision, in any view */
+.cow-q-decide .cow-qn {
+  color: var(--cow-needs);
+  font-weight: 700;
+}
+.cow-q-quiet p {
+  color: var(--cow-muted);
+}
+.cow-q-apart {
+  font: 600 9.5px/17px var(--cow-sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cow-faint);
+  margin-top: 4px;
+}
+.cow-q small.cow-q-why {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.cow-q-why em {
+  font-style: normal;
+  color: var(--cow-muted);
+}
+.cow-q-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 1px;
+}
+.cow .cow-q-route {
+  background: none;
+  border: 0;
+  padding: 0 4px 0 0;
+  border-radius: 3px;
+  color: var(--cow-ink);
+  font: 11px/16px var(--cow-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cow .cow-q-route:hover {
+  background: var(--cow-paper2);
+}
+.cow .cow-q-route kbd {
+  margin-right: 2px;
+}
+.cow-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .cow-legend {
   flex: none;
   border-top: 1px solid var(--cow-rule);
