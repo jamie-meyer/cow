@@ -8,7 +8,7 @@ import { type MergePage, elapsed, pageClock, pageView, readPage, scopePage } fro
 import { MERGE_CHANGED, type MergeFacts, mergeLineText } from "./merge/text.ts";
 
 type Found = Readonly<Record<string, MergeFacts>>;
-export const MergeContext = createContext<{ facts: Found; open: (content: string) => void }>({ facts: {}, open: () => undefined });
+export const MergeContext = createContext<{ facts: Found; open: (content: string, heading?: string) => void }>({ facts: {}, open: () => undefined });
 
 /** Each finished worker's facts, only while still looking at the same checkout. */
 export function useMerge(threadIds: readonly string[], sidebar: ReadonlyMap<string, PluginSidebarThread>): Found {
@@ -59,7 +59,7 @@ export function useMerge(threadIds: readonly string[], sidebar: ReadonlyMap<stri
   return shown;
 }
 
-function TrialButton({ facts, label, title }: { facts?: MergeFacts; label: string; title?: string }) {
+export function SnapshotButton({ read, label, title, heading }: { read: () => string; label: string; title?: string; heading?: string }) {
   const { open } = useContext(MergeContext);
   return (
     <button
@@ -73,7 +73,7 @@ function TrialButton({ facts, label, title }: { facts?: MergeFacts; label: strin
       onDoubleClick={(event) => event.stopPropagation()}
       onClick={(event) => {
         event.stopPropagation();
-        open(trialText(facts, Date.now()).content);
+        open(read(), heading);
       }}
     >
       {label}
@@ -81,11 +81,11 @@ function TrialButton({ facts, label, title }: { facts?: MergeFacts; label: strin
   );
 }
 
-export function TrialLink({ threadId, from }: { threadId: string; from: "brief" | "ask" | "checkout" }) {
+export function TrialLink({ threadId, from }: { threadId: string; from: "brief" | "checkout" }) {
   const facts = useContext(MergeContext).facts[threadId];
   return (
     <span className="cow-trial-link">
-      <TrialButton facts={facts} label={`cow trial merge · ${trialText(facts, Date.now()).label} ›`} />
+      <SnapshotButton read={() => trialText(facts, Date.now()).content} label={`cow trial merge · ${trialText(facts, Date.now()).label} ›`} />
       {from !== "checkout" ? ` · This ${from} has no confirmed revision. Only the checkout’s commits are compared.` : ""}
     </span>
   );
@@ -104,7 +104,7 @@ export function MergeMark({ facts }: { facts: MergeFacts | undefined }) {
       data-cow-merge-behind={facts.behind ?? undefined}
       title={`${said.title} · shown only: cow never merges`}
     >
-      <TrialButton facts={facts} title={`${said.title} · f for trial merge details`} label={said.text} />
+      <SnapshotButton read={() => trialText(facts, Date.now()).content} title={`${said.title} · f for trial merge details`} label={said.text} />
       {" · "}
     </Tag>
   );

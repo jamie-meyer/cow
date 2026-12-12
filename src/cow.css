@@ -1498,6 +1498,15 @@
 .cow-ask-context {
   white-space: pre-wrap;
 }
+.cow-ask-decision {
+  margin: 3px 0 5px;
+  overflow-wrap: anywhere;
+}
+.cow-ask-decision b,
+.cow-ask-gap {
+  color: var(--cow-ink);
+  font-weight: 600;
+}
 .cow-ask-proofs {
   display: inline-flex;
   flex-wrap: wrap;

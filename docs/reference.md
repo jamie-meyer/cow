@@ -1131,7 +1131,7 @@ withdraws it. Agents raise one with the CLI:
 
 ```sh
 bb cow ask --question <text> [--option <label>[::<detail>]]... [--options-only]
-           [--risk low|medium|high] [--proof <path>]... [--context <text>] [--thread <id>]
+           [--risk low|medium|high] [--proof <path>]... [--context <text>] [--report <json>] [--thread <id>]
 bb cow asks [--thread <id>] [--all] [--json]
 bb cow ask withdraw <id>
 bb cow ask close <id> --answered <the answer you were given>
@@ -1175,6 +1175,37 @@ Asks are kept in the plugin's own storage, not on the thread, so the thread
 that asked cannot edit the record of what you answered. They survive a
 plugin reload and a restart of bb. An answer is recorded before it is sent:
 if sending fails, cow sends it again the next time it loads.
+
+### An optional report on one ask
+
+For example, a worker might report a retry on an earlier commit.
+
+```sh
+bb cow ask --question 'Merge the export changes?' --option Wait --option Merge \
+  --report '{"recommend":2,"why":"January and February are separate.","reconsider":"A wrong March total.","changed":"March was added after the retry.","tests":[{"test":"Month totals","result":"failed","revision":"12345678aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"test":"Month totals","result":"passed","revision":"12345678aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}'
+```
+
+Pass one inline JSON object of up to 4096 characters. Include at least
+one field and omit anything unknown. Text fields take one nonempty line.
+
+- `recommend` is an existing option number, starting at 1. It never marks
+  an answer. If supplied, only that option's label may end in
+  `(recommended)` (case-insensitive). Cow omits this marker when displaying
+  the recommendation and keeps the original option and answer intact.
+  A label alone never supplies `recommend`.
+- `why`, `reconsider` (what would change the recommendation) and `changed`
+  take up to 200 characters each.
+- `tests` takes 1–6 attempts, oldest first. Give each a `test` name (up to
+  80 characters), a `result` of `failed` or `passed` and, if known, the
+  full `revision` (40 or 64 lowercase hexadecimal digits).
+- `setup` (up to 120 characters) describes the submitting thread's own
+  setup, even when it asks for a child. It requires a submitting thread.
+
+Cow stores the report with this ask and shows it as the submitter's
+account. It runs nothing from the report. Press `f` and follow the details
+hint for full IDs and attempts, then `q` to return. On a merge ask, cow
+compares full IDs with the checkout's fresh Git trial. Even a matching ID
+leaves the test result unverified. The trial checks for Git conflicts only.
 
 ### An ask answered in chat
 

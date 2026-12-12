@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Ask } from "../src/asks/ask.ts";
+import { emptyAskDraft, markOption, writeAnswer, confirmAsk } from "../src/asks/card.ts";
+import { askDecision } from "../src/asks/decision.ts";
+import type { MergeFacts } from "../src/merge/text.ts";
 import { toolsUsed } from "../src/raised-backend.ts";
 import { type Attention, absolutePath } from "../src/raised-cli.ts";
 import { withRaised } from "../src/raised.ts";
@@ -158,6 +161,169 @@ test("ask records a question for the caller's thread and prints its id first", a
   const body = JSON.parse(asJson.stdout ?? "");
   assert.equal(body.ok, true);
   assert.equal(body.ask.optionsOnly, true);
+});
+
+const first = "12345678" + "a".repeat(32);
+const second = "12345678" + "b".repeat(32);
+const totals = {
+  recommend: 2, why: "January and February are separate.", reconsider: "A wrong March total.", changed: "Added March.",
+  tests: [
+    { test: "Month totals", result: "failed", revision: first },
+    { test: "Month totals", result: "passed", revision: first },
+  ],
+} satisfies Ask["report"];
+
+test("ask --report stays with one ask across reload and answer, without choosing or sending anything", async () => {
+  const { run, kv } = cli();
+  const args = ["ask", "--question", "Merge?", "--option", "Wait", "--option", "Merge::keep the totals", "--report", JSON.stringify(totals), "--json"];
+  const out = await run(args);
+  assert.equal(out.exitCode, 0, out.stderr);
+  const id = JSON.parse(out.stdout!).ask.id;
+  await run(["ask", "--question", "Merge?", "--thread", "grandchild"]);
+  await run(["ask", "--question", "Another?"]);
+  const listed = JSON.parse((await run(["asks", "--json"])).stdout!).asks as Ask[];
+  assert.equal(listed.length, 3);
+  assert.deepEqual(listed.filter((a) => a.report).map((a) => a.id), [id]);
+  const { asks, sent } = world(kv);
+  const stored = await asks.get(id);
+  assert.deepEqual(stored.report, totals);
+  assert.deepEqual(stored.options, [{ label: "Wait", detail: null }, { label: "Merge", detail: "keep the totals" }]);
+  assert.equal(confirmAsk(emptyAskDraft, stored).kind, "incomplete");
+  const draft = writeAnswer(markOption(emptyAskDraft, stored, 1), "Check March");
+  assert.deepEqual(confirmAsk(draft, stored), { kind: "send", option: 1, text: "Check March", said: "Wait (option 1): Check March" });
+  await asks.answer(id, draft);
+  assert.deepEqual(sent, [{ threadId: "child", text: `Answer to your question (${id}):\n\n> Merge?\n\nWait (option 1): Check March` }]);
+  assert.deepEqual((await asks.get(id)).report, totals);
+  // Damage to the optional data never takes the question with it.
+  for (const report of [{ recommend: 3 }, { tests: [false] }]) {
+    await kv.set(`ask:${id}`, { ...stored, report });
+    assert.equal((await asks.get(id)).report, undefined);
+  }
+});
+
+test("only the report display drops the trailing marker from a matching option", async () => {
+  const { run, asks, sent } = cli("main");
+  const label = "Hold (Recommended)";
+  const out = await run(["ask", "--question", "Merge?", "--option", label, "--option", "Merge", "--report", '{"recommend":1,"setup":"Example runner"}']);
+  assert.equal(out.exitCode, 0, out.stderr);
+  const [stored] = await asks.list();
+  assert.ok(stored);
+  const view = askDecision(stored, {}, NOW)!;
+  assert.equal(view.source, "Self-report");
+  assert.match(view.content, /Self-report.*submitted by main/);
+  assert.match(view.content, /reported setup · Example runner/);
+  assert.equal(view.recommendation, "Recommends 1 (Hold)");
+  assert.match(view.content, /^Recommends 1 \(Hold\)$/m);
+  assert.doesNotMatch(view.content, /\(recommended\)/i);
+  assert.equal(stored.options[0]!.label, label);
+  const draft = markOption(emptyAskDraft, stored, 1);
+  assert.deepEqual(confirmAsk(draft, stored), { kind: "send", option: 1, text: null, said: `${label} (option 1)` });
+  await asks.answer(stored.id, draft);
+  assert.ok(sent[0]!.text.endsWith(`${label} (option 1)`));
+});
+
+test("conflicting or ambiguous markers reject a new recommendation and leave old asks readable", async () => {
+  for (const [secondLabel, error] of [["Merge", /option 2.*option 1.*\(recommended\)/], ["Merge (RECOMMENDED)", /multiple options.*\(recommended\)/]] as const) {
+    const { run, asks, kv } = cli();
+    const args = ["ask", "--question", "Merge?", "--option", "Hold (recommended)", "--option", secondLabel, "--proof", "totals.txt"];
+    const result = await run([...args, "--report", '{"recommend":2}']);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stderr!, /--report/);
+    assert.match(result.stderr!, error);
+    assert.deepEqual(await asks.list(), []);
+    assert.equal((await run(args)).exitCode, 0);
+    const [legacy] = await asks.list();
+    assert.ok(legacy);
+    assert.deepEqual(legacy.proofs, ["totals.txt"]);
+    assert.equal(askDecision(legacy, {}, NOW)!.recommendation, null);
+    await kv.set(`ask:${legacy.id}`, { ...legacy, report: { recommend: 2 } });
+    assert.deepEqual(await asks.get(legacy.id), legacy);
+  }
+});
+
+test("a marker alone never recommends, and prose, negation and option details are left alone", async () => {
+  const { run, asks } = cli();
+  await run(["ask", "--question", "One?", "--option", "Hold (recommended)", "--report", '{"why":"Wait for review"}']);
+  await run(["ask", "--question", "Two?", "--option", "Review (recommended) first", "--option", "Hold::wait (recommended)",
+    "--option", "Merge (not recommended)", "--report", '{"recommend":3}']);
+  const [one, two] = await asks.list();
+  assert.equal(askDecision(one!, {}, NOW)!.recommendation, null);
+  assert.equal(askDecision(two!, {}, NOW)!.recommendation, "Recommends 3 (Merge (not recommended))");
+});
+
+test("reports are bounded inline data, with real option numbers and full Git IDs only", async () => {
+  const { run, asks, files } = cli();
+  files.set("/work/report", JSON.stringify(totals));
+  const passed = totals.tests[1]!;
+  for (const value of [
+    "report", "{", " ".repeat(4096) + '{"why":"ok"}', {}, null, { recommend: 0 }, { recommend: 3 }, { recommend: 1.5 },
+    { why: " " }, { changed: "a".repeat(201) }, { why: "one\ntwo" }, { verified: true }, { tests: Array(7).fill(passed) },
+    ...[{ ...passed, command: "test" }, { test: "test" }, { ...passed, result: "clean" }, { ...passed, revision: "0".repeat(40) },
+      { ...passed, revision: first.slice(0, 8) }].map((run) => ({ tests: [run] })),
+  ]) {
+    const result = await run(["ask", "--question", "Q?", "--option", "A", "--option", "B", "--report", typeof value === "string" ? value : JSON.stringify(value)]);
+    assert.equal(result.exitCode, 1, JSON.stringify(value));
+    assert.match(result.stderr!, /--report/);
+  }
+  assert.equal((await run(["ask", "--question", "Q?", "--thread", "child", "--report", '{"setup":"unknown"}'], null)).exitCode, 1);
+  assert.deepEqual(await asks.list(), []);
+});
+
+test("setup belongs to the submitting thread and an unattributed report stays unattributed", async () => {
+  const { run, asks } = cli();
+  const args = ["ask", "--question", "Which?", "--option", "First", "--report"];
+  await run([...args, '{"setup":"Example runner"}', "--thread", "child"], "main");
+  await run([...args, '{"why":"Waiting"}', "--thread", "grandchild"], null);
+  const [parent, outside] = await asks.list();
+  assert.equal(parent!.threadId, "child");
+  const view = askDecision(parent!, {}, NOW)!;
+  assert.match(view.content, /ancestor thread.*submitted by main/);
+  assert.match(view.content, /reported setup · Example runner/);
+  assert.equal(view.gap, null);
+  assert.equal(view.recommendation, null);
+  assert.match(askDecision(outside!, {}, NOW)!.source, /Unattributed/);
+});
+
+test("a decision compares full IDs only on the owning checkout and separates Git retries from reported tests", () => {
+  const baseTip = "f".repeat(40);
+  const facts: MergeFacts = {
+    head: second, baseTip, state: "clean", branch: "totals", base: "main", dirty: false, why: null, clone: false,
+    ahead: 1, behind: 0, conflicts: [], conflictCount: 0, at: 10, checkedAt: 10, reportedAt: 15,
+    observation: { checkout: "a".repeat(64), askedAt: 10, sentAt: 15, until: 100 },
+    trial: { head: second, baseTip, attempts: [{ at: 4, ms: 1, result: "failed" }, { at: 11, ms: 3, result: "clean" }] },
+  };
+  const q = ask("ask_a", "child", 1, { question: "Merge?", options: [{ label: "Wait", detail: null }, { label: "Go", detail: null }], report: totals });
+  const view = askDecision(q, { child: facts }, 20)!;
+  assert.equal(view.recommendation, "Recommends 2 (Go)");
+  assert.equal(view.why, totals.why);
+  assert.equal(view.reconsider, totals.reconsider);
+  assert.equal(view.changed, totals.changed);
+  assert.match(view.attempts!, /Month totals.*failed → passed on 12345678a/);
+  assert.match(view.gap!, /No confirmed application test.*12345678b.*other commits/);
+  assert.match(view.label, /trial merge.*no conflict.*retried/);
+  assert.match(view.content, /failed · Month totals.*\n2. passed · Month totals/);
+  assert.match(view.content, /command failed\nRetry.*no conflict/);
+  for (const id of [first, second]) assert.ok(view.content.includes(id));
+  const same = { ...facts, head: first, trial: { ...facts.trial!, head: first } };
+  assert.match(askDecision(q, { child: same }, 20)!.gap!, /No confirmed.*self-reported/);
+  for (const child of [undefined, { ...facts, trial: null }, { ...facts, head: first }, { ...facts, observation: undefined }]) {
+    const missing = askDecision(q, { other: facts, ...(child && { child }) }, 20)!;
+    assert.match(missing.gap!, /No fresh/);
+    assert.ok(!missing.content.includes(second));
+  }
+  const stale = askDecision(q, { child: facts }, 100)!;
+  assert.match(stale.label, /stale/);
+  assert.match(stale.gap!, /No fresh/);
+  const unreported = { ...q, report: undefined, context: "The January and February test passed.", proofs: ["passed.txt"] };
+  const legacy = askDecision(unreported, { child: facts }, 20)!;
+  assert.match(legacy.gap!, /No confirmed application test.*No structured test result attached/);
+  assert.doesNotMatch(legacy.content, /No test reported/);
+  assert.equal(askDecision(unreported, {}, 20)!.attempts, null);
+  assert.equal(askDecision({ ...unreported, question: "Colour?" }, { child: facts }, 20), null);
+  assert.equal(askDecision({ ...q, capability: { kind: "dir", rule: "example" } }, {}, 20), null);
+  const unknown = askDecision({ ...q, report: { tests: [{ test: "Other", result: "passed" }] } }, { child: facts }, 20)!;
+  assert.match(unknown.attempts!, /revision unknown/);
+  assert.equal(unknown.recommendation, null);
 });
 
 test("ask refuses what it cannot record, with the reason", async () => {

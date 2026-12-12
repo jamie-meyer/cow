@@ -3,14 +3,14 @@
 // option and Enter confirms; an answer with more at stake is restated, or
 // needs a word typed, before it goes. Nothing is sent on one key.
 
-import { type RefObject } from "react";
+import { type RefObject, useContext } from "react";
 import type { Ask } from "./asks/ask.ts";
 import { type AskDraft, CONFIRM_WORD, chatDigit, draftAnswer, noGrantWarning } from "./asks/card.ts";
 import { MESSAGED_SINCE, capabilityWanted } from "./state.ts";
 import { fileAttribute } from "./reader/trigger.ts";
 import { formatAge } from "./text.ts";
-import { TrialLink } from "./MergeMarks.tsx";
-import { asksAboutMerging } from "./merge/text.ts";
+import { MergeContext, SnapshotButton } from "./MergeMarks.tsx";
+import { askDecision } from "./asks/decision.ts";
 
 export interface AskState {
   threadId: string;
@@ -40,6 +40,34 @@ const CAPABILITY_CHOICES = [
 ] as const;
 
 const RISK_TEXT = { low: "low risk", medium: "medium risk · the answer is shown back to you before it is sent", high: `high risk · the answer is sent only after you type ${CONFIRM_WORD}` } as const;
+
+function AskDecision({ ask }: { ask: Ask }) {
+  const { facts } = useContext(MergeContext);
+  const read = () => askDecision(ask, facts, Date.now());
+  const view = read();
+  if (!view) return null;
+  return (
+    <div className="cow-ask-decision cow-trial-link">
+      {ask.report ? (
+        <>
+          <p>
+            <b>{view.source}</b>
+            {view.recommendation && <> · <b>{view.recommendation}</b></>}
+            {view.why && <> · {view.why}</>}
+          </p>
+          {view.reconsider && <p>Would reconsider · {view.reconsider}</p>}
+          {view.attempts && <p>Reported tests · {view.attempts}</p>}
+          {view.changed && <p>Reported change · {view.changed}</p>}
+        </>
+      ) : null}
+      <SnapshotButton read={() => read()!.content} label={view.label} title="Show details · f for hints" heading="Ask details · snapshot" />
+      {view.gap && <>
+        <p className="cow-ask-gap">{view.gap}</p>
+        <p>{view.limit}</p>
+      </>}
+    </div>
+  );
+}
 
 export function AskCard({
   state,
@@ -73,7 +101,7 @@ export function AskCard({
   /** Escape in a field: back one step. */
   onBack: () => void;
 }) {
-  const ask = asks.find((entry) => entry.id === state.askId) ?? null;
+  const ask = asks.find((entry) => entry.id === state.askId && entry.threadId === state.threadId) ?? null;
   const { draft } = state;
   const fieldKeys = (event: { key: string; preventDefault(): void; stopPropagation(): void }) => {
     if (event.key !== "Enter" && event.key !== "Escape") return;
@@ -130,7 +158,6 @@ export function AskCard({
           Before you say merge: {conflict}. cow never merges.
         </p>
       ) : null}
-      {!ask.capability && asksAboutMerging(ask) ? <TrialLink threadId={state.threadId} from="ask" /> : null}
       <p className="cow-ans-q" data-cow-answer-prompt="">
         {ask.capability ? (
           <>
@@ -140,6 +167,7 @@ export function AskCard({
           ask.question
         )}
       </p>
+      {!ask.capability && <AskDecision ask={ask} />}
       {ask.context ? (
         <p className="cow-ans-why cow-ask-context" data-cow-ask-context="">
           {ask.capability ? "Why, in its words: " : ""}

@@ -3,7 +3,7 @@
 
 import { type Kv, Refusal, serial } from "../kv.ts";
 import { type TraceInput, closeLeavesTrace } from "../traces.ts";
-import { type Ask, type Risk, answerMessage, answered, askSchema, closedInChat, closedNoteMessage, draftAsk, mayAskFor, openAsks, withdrawn } from "./ask.ts";
+import { type Ask, type Risk, answerMessage, answered, askSchema, closedInChat, closedNoteMessage, draftAsk, mayAskFor, openAsks, reportIssue, withdrawn } from "./ask.ts";
 
 const PREFIX = "ask:";
 /** Open asks one thread may have at once; more than this is a thread talking to itself. */
@@ -45,6 +45,7 @@ export interface AskInput {
   risk: Risk | null;
   proofs: readonly string[];
   context: string | null;
+  report?: string;
   /** The capability the thread asks for, when this is that kind of ask. */
   capability?: Ask["capability"];
 }
@@ -75,7 +76,9 @@ export function createAsks(deps: AskDeps): Asks {
 
   const read = async (id: string): Promise<Ask | null> => {
     const stored = askSchema.safeParse(await kv.get(key(id)));
-    return stored.success ? stored.data : null;
+    if (!stored.success) return null;
+    if (reportIssue(stored.data)) delete stored.data.report;
+    return stored.data;
   };
   const get = async (id: string): Promise<Ask> => {
     const ask = /^ask_[a-z0-9]{1,40}$/.test(id) ? await read(id) : null;

@@ -4,7 +4,7 @@
 // cow's page.
 
 import { PluginCliError, cliCommand } from "@get-bb/plugin-sdk";
-import { type Ask, RISKS, askText, ungrantedLine } from "./asks/ask.ts";
+import { type Ask, MAX_REPORT, RISKS, askText, ungrantedLine } from "./asks/ask.ts";
 import type { Asks } from "./asks/service.ts";
 import { withRaised } from "./raised.ts";
 import { BRIEF_SHAPE } from "./briefs/brief.ts";
@@ -146,6 +146,7 @@ export function attentionCommands(attention: Attention) {
         risk: { type: "enum", values: [...RISKS], description: "How much is at stake in the answer" },
         proof: { type: "string", repeatable: true, description: "A file under $BB_THREAD_STORAGE the user should see. Repeat for each, up to 8" },
         context: { type: "string", description: "Background the user needs to answer, up to 2000 characters" },
+        report: { type: "string", description: `Self-report as inline JSON, up to ${MAX_REPORT} characters. Optional recommend (option number), why, reconsider, changed, setup and tests [{test, result: passed or failed, revision: full commit ID if known}]` },
         thread: { type: "string", description: "Ask for a thread under yours. Default: your own thread" },
         json,
       },
@@ -161,6 +162,7 @@ export function attentionCommands(attention: Attention) {
             risk: o.risk ?? null,
             proofs: o.proof ?? [],
             context: o.context ?? null,
+            report: o.report,
           }),
         );
         return print(o.json, { ask }, `${ask.id}\nasked the user. The answer will arrive as a message from the user quoting the question; do not ask again.`);
