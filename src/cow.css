@@ -2247,10 +2247,18 @@
   border-top: 1px solid var(--cow-rule);
 }
 .cow-usage {
-  flex: 1;
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* scoped so a stylesheet from an older release, which styled .cow-usage as its own bordered line, cannot pad or border the line inside the row */
+.cow-usage-row > .cow-usage {
+  display: block;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
 }
 .cow-usage-hot {
   color: var(--cow-needs);
