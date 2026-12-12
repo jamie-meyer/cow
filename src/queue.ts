@@ -13,8 +13,10 @@
 // acknowledges, answers, moves or stores anything; the lines are the
 // overview's own, unchanged.
 
+import { briefWaits } from "./briefs/review.ts";
+import type { PlaceMark, PlaceRecord } from "./place/place.ts";
+import { type LineState, hasUnreadReply } from "./state.ts";
 import type { Line, Overview } from "./tree.ts";
-import { isBusy } from "./state.ts";
 
 export type QueueView = "all" | "decide" | "review" | "explore";
 export const QUEUE_VIEWS: readonly QueueView[] = ["all", "decide", "review", "explore"];
@@ -145,6 +147,17 @@ export interface QueueModel {
   counts: Record<QueueView, number>;
 }
 
+/** Every state of a line known here: any other is a decision. Own keys only, so that an inherited name is not one. */
+const KNOWN_STATE: Record<LineState, true> = { wants: true, blocked: true, running: true, waiting: true, stuck: true, parked: true, kept: true, failed: true, idle: true, done: true };
+const KNOWN_MOVE: Record<PlaceRecord["state"], true> = { partial: true, done: true, undone: true };
+
+/** Whether a line's place is one known here: an offer, or a handoff, either side, in a known state. */
+function placeKnown(place: PlaceMark): boolean {
+  if (place.kind === "offer") return true;
+  if (place.kind !== "took" && place.kind !== "taken") return false;
+  return Object.hasOwn(KNOWN_MOVE, String(place.record?.state));
+}
+
 /** Each structured reason a line of the queue waits on the person. */
 export function lineCauses(line: Line, mainId: string | null): Cause[] {
   const { thread, derived } = line;
@@ -152,11 +165,14 @@ export function lineCauses(line: Line, mainId: string | null): Cause[] {
   const causes: Cause[] = [];
   const decide = (kind: DecideKind, ref: string) => causes.push({ view: "decide", kind, ref });
   const review = (kind: ReviewKind, ref: string) => causes.push({ view: "review", kind, ref });
+  if (!Object.hasOwn(KNOWN_STATE, String(derived.state))) decide("unknown", `state:${id}`);
   if (derived.state === "failed") decide("failed", `failed:${id}`);
   if (thread.hasPendingInteraction && thread.archivedAt === null) decide("request", `request:${id}`);
   for (const ask of derived.asks ?? []) decide(ask.capability ? "capability" : "ask", `ask:${ask.id}`);
   if (derived.blocked) decide("blocked", `blocked:${id}`);
-  if (derived.briefWaits) decide("brief", `brief:${id}`);
+  // An unread dispute waits whatever the line shows first: an acknowledgement outranks it there, but does not settle it.
+  if (derived.briefWaits || (derived.brief && briefWaits(derived.brief))) decide("brief", `brief:${id}`);
+  if (derived.place && !placeKnown(derived.place)) decide("unknown", `place:${id}`);
   if (derived.place?.kind === "offer") decide("offer", `offer:${id}`);
   if (derived.place?.kind === "took" && derived.place.record.state === "partial") decide("partial-move", `move:${id}`);
   if (derived.park?.due) decide("park-due", `park:${id}`);
@@ -165,16 +181,7 @@ export function lineCauses(line: Line, mainId: string | null): Cause[] {
   const reply = derived.reply ?? derived.replyHeld;
   if (reply) review("reply", `reply:${id}:${reply.seq}`);
   // bb's own record of an unread reply, for a thread with no parent that is not Main: see `hasUnreadReply` in state.ts.
-  else if (
-    derived.state === "wants" &&
-    thread.parentThreadId === null &&
-    id !== mainId &&
-    !thread.hasPendingInteraction &&
-    !isBusy(thread) &&
-    (thread.lastReadAt === null || thread.lastReadAt < thread.latestAttentionAt)
-  ) {
-    review("unread", `unread:${id}`);
-  }
+  else if (derived.state === "wants" && !thread.hasPendingInteraction && hasUnreadReply(thread, id === mainId)) review("unread", `unread:${id}`);
   // Nothing known: a decision, so that nothing waiting goes unseen.
   if (causes.length === 0) decide("unknown", `line:${id}`);
   return causes.sort((a, b) => (a.view === b.view ? 0 : a.view === "decide" ? -1 : 1));
@@ -203,7 +210,8 @@ function lineItem(line: Line, mainId: string | null, demands: boolean, causes = 
 }
 
 function noticeItem(notice: NoticeRef): QueueItem {
-  const view = NOTICE_VIEW[notice.source] ?? "decide";
+  // Own keys only: a source named like an inherited property ("constructor") is not known here.
+  const view = Object.hasOwn(NOTICE_VIEW, notice.source) ? NOTICE_VIEW[notice.source] : "decide";
   return Object.freeze({
     key: noticeKey(notice),
     view,

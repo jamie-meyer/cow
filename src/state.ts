@@ -235,7 +235,7 @@ function settledAt(thread: ThreadFacts, activity: Activity | undefined): number 
  * It decides for one that cow does not read by its own rule: an automation's
  * run, say. Main and the threads under it go by `unreadReply`.
  */
-function hasUnreadReply(thread: ThreadFacts, ours: boolean): boolean {
+export function hasUnreadReply(thread: ThreadFacts, ours: boolean): boolean {
   if (ours || thread.parentThreadId !== null || isBusy(thread)) return false;
   return thread.lastReadAt === null || thread.lastReadAt < thread.latestAttentionAt;
 }
