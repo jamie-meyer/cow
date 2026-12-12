@@ -4,6 +4,22 @@ What changed for someone who uses cow. Versions are tags in this repository:
 `v0.2.1` is the commit `bb plugin install` gives you for a range that allows
 0.2.1.
 
+## 0.2.39
+
+An agent can add an optional report to one question with `bb cow ask --report`.
+The card labels the report's source and can show a recommendation, the
+reason, what would change the agent's mind and what changed. You still
+choose the answer.
+
+On a merge ask, you might see a test reported as **failed → passed** on
+an earlier commit and a clean Git trial on a newer one. The trial checks
+only for conflicts. Even when the IDs match, the test is self-reported
+and the ask pins no commit.
+
+Press `f` and follow the details hint to see full commit IDs, each reported
+test attempt and the submitting thread's reported setup, when supplied.
+cow lists its own Git attempts separately. Press `q` to return to the ask.
+
 ## 0.2.38
 
 Switch Main twice and the first Main's open asks and permission requests

@@ -1197,7 +1197,8 @@ one field and omit anything unknown. Text fields take one nonempty line.
   take up to 200 characters each.
 - `tests` takes 1–6 attempts, oldest first. Give each a `test` name (up to
   80 characters), a `result` of `failed` or `passed` and, if known, the
-  full `revision` (40 or 64 lowercase hexadecimal digits).
+  full `revision` (40 or 64 lowercase hexadecimal digits). cow refuses
+  an all-zero ID.
 - `setup` (up to 120 characters) describes the submitting thread's own
   setup, even when it asks for a child. It requires a submitting thread.
 
