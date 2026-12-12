@@ -128,6 +128,157 @@ const newerConflict: MergeFacts = {
   observation: { checkout, askedAt: 40000, sentAt: 41000, until: 40000 + CHECK_MS },
 };
 
+const binding = "b".repeat(64);
+const changedHead = "3".repeat(40);
+
+function observed(result: "clean" | "conflict", tip: string, checkedAt: number, askedAt: number): MergeFacts {
+  return {
+    ...(result === "clean" ? clean : conflict),
+    head: tip, at: checkedAt, checkedAt, reportedAt: checkedAt + 6,
+    trial: { head: tip, baseTip, attempts: [{ at: checkedAt + 1, ms: 5, result }] },
+    observation: { checkout, binding, askedAt, sentAt: askedAt + 7, until: askedAt + CHECK_MS },
+  };
+}
+
+const beforeStep = observed("clean", head, 2_000_000, 6_000_000);
+const afterStep = observed("conflict", changedHead, 2_100_000, 2_400_000);
+const recovery = observed("clean", changedHead, 2_140_000, 2_440_000);
+
+test("a newer host conflict survives a server clock step and a changed head as a stale warning", async () => {
+  const page = replay();
+  assert.equal((await page.read(beforeStep)).shown.one?.state, "clean");
+  page.advance(100);
+  for (const incoming of [afterStep, beforeStep, undefined, afterStep]) {
+    const { shown: { one }, next } = await page.read(incoming);
+    assert.equal(one?.state, "unknown");
+    assert.equal(next, Infinity);
+    assert.match(mergeLineText(one, page.time.wall)!.text, /stale.*conflict/);
+    assert.match(conflictNote(one)!, /stale.*conflict/);
+    assert.deepEqual(one.conflicts, []);
+    const reader = trialText(one, page.time.wall);
+    assert.match(reader.label, /stale.*conflict/);
+    assert.ok(reader.content.includes(changedHead));
+    assert.ok(!reader.content.includes(head));
+  }
+  const fresh = await page.read(recovery);
+  assert.equal(fresh.shown.one?.state, "clean");
+  assert.equal(fresh.next, CHECK_MS - 7);
+});
+
+test("replaying a clean answer from before a server clock step cannot restore success", async () => {
+  const page = replay();
+  await page.read(beforeStep);
+  await page.read(afterStep);
+  const replayed = await page.read(beforeStep);
+  assert.notEqual(replayed.shown.one?.state, "clean");
+  assert.match(conflictNote(replayed.shown.one)!, /stale.*conflict/);
+});
+
+test("a later server stamp cannot displace a conflict with an older host check on either pair", async () => {
+  for (const tip of [head, changedHead]) {
+    const page = replay();
+    assert.equal((await page.read(afterStep)).shown.one?.state, "conflict");
+    const older = observed("clean", tip, 2_000_000, 6_000_000);
+    for (const incoming of [older, undefined, older]) {
+      const { one } = (await page.read(incoming)).shown;
+      assert.match(conflictNote(one) ?? "", /stale.*conflict/);
+      assert.equal(one?.lastTrial?.head, changedHead);
+    }
+    assert.equal((await page.read(recovery)).shown.one?.state, "clean");
+  }
+});
+
+test("an ambiguous shared conflict blocks replay without lending the thread a trial or stale warning", async () => {
+  const page = replay();
+  await page.read(beforeStep);
+  for (const incoming of [{ ...afterStep, trial: undefined }, beforeStep, undefined]) {
+    const { one } = (await page.read(incoming)).shown;
+    assert.equal(one, undefined);
+  }
+  assert.equal((await page.read(recovery)).shown.one?.state, "clean");
+});
+
+test("a clock step cannot carry a warning past retirement or into another binding", async () => {
+  const page = replay();
+  await page.read(beforeStep);
+  await page.read(afterStep);
+  const retired: MergeFacts = {
+    ...afterStep, state: "none", head: null, baseTip: null, trial: undefined, reportedAt: undefined,
+    observation: { checkout, askedAt: 2_430_000, sentAt: 2_430_005, until: 2_430_000 },
+  };
+  const removed = await page.read(retired);
+  assert.equal(mergeLineText(removed.shown.one), null);
+  assert.equal((await page.read(afterStep)).shown.one, undefined);
+  const replacement = {
+    ...recovery, observation: { ...recovery.observation!, binding: "c".repeat(64) },
+  };
+  assert.equal((await page.read(replacement)).shown.one?.state, "clean");
+  const other = observed("conflict", head, 2_200_000, 2_400_000);
+  assert.equal((await page.read(other)).shown.one, undefined);
+});
+
+test("a later host time alone cannot turn a stale warning into a fresh success", async () => {
+  const page = replay();
+  await page.read(beforeStep);
+  await page.read(afterStep);
+  for (const stamp of [2_390_000, 2_400_000]) {
+    const ambiguous = await page.read(observed("clean", head, 2_130_000, stamp));
+    assert.match(conflictNote(ambiguous.shown.one) ?? "", /stale.*conflict/);
+    assert.equal(ambiguous.next, Infinity);
+  }
+  assert.equal((await page.read(recovery)).shown.one?.state, "clean");
+});
+
+test("when Web Crypto is unavailable the page explains why it cannot show checkout evidence", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto")!;
+  try {
+    for (const value of [undefined, {}, { subtle: { digest: async () => { throw new Error("hidden"); } } }]) {
+      Object.defineProperty(globalThis, "crypto", { configurable: true, value });
+      const page = replay();
+      for (const answer of [afterStep, beforeStep]) {
+        const { shown: { one }, next } = await page.read({ ...answer, conflicts: ["hidden"], why: "hidden" });
+        assert.equal(one?.state, "unknown");
+        assert.equal(next, Infinity);
+        assert.match(mergeLineText(one, page.time.wall)!.text, /checkout verification.*unavailable/i);
+        const card = mergeSection(one, page.time.wall);
+        const reader = trialText(one, page.time.wall);
+        assert.match(JSON.stringify(card), /checkout verification.*unavailable/i);
+        assert.match(reader.content, /checkout verification.*unavailable/i);
+        assert.equal(conflictNote(one), null);
+        const displayed = JSON.stringify({ one, card, reader });
+        assert.doesNotMatch(displayed, /hidden|git merge-tree/);
+        for (const secret of [scope, binding, checkout, answer.head!, baseTip]) assert.ok(!displayed.includes(secret));
+      }
+    }
+  } finally {
+    Object.defineProperty(globalThis, "crypto", original);
+  }
+  assert.equal((await replay().read({ ...afterStep, observation: { ...afterStep.observation!, checkout: "a".repeat(64) } })).shown.one, undefined);
+  assert.equal((await replay().read(afterStep)).shown.one?.state, "conflict");
+});
+
+test("a verification failure cannot renew the last clean receipt or discard a known conflict", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "crypto")!;
+  const first = replay();
+  const second = replay();
+  await first.read(beforeStep);
+  await second.read(afterStep);
+  try {
+    Object.defineProperty(globalThis, "crypto", { configurable: true, value: {} });
+    for (const page of [first, second]) {
+      await page.read(beforeStep);
+      const gap = await page.read();
+      assert.match(mergeLineText(gap.shown.one)?.text ?? "", /verification unavailable/);
+      assert.equal(conflictNote(gap.shown.one), null);
+    }
+  } finally {
+    Object.defineProperty(globalThis, "crypto", original);
+  }
+  assert.notEqual((await first.read(beforeStep)).shown.one?.state, "clean");
+  assert.match(conflictNote((await second.read(beforeStep)).shown.one) ?? "", /stale.*conflict/);
+  assert.equal((await second.read(recovery)).shown.one?.state, "clean");
+});
+
 test("a later RPC cannot restart the budget of an expired observation", async () => {
   const page = replay();
   assert.equal((await page.read(clean)).shown.one?.state, "clean");

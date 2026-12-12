@@ -6,7 +6,7 @@
 import { z } from "zod";
 import type { CardRow, CardSection } from "../card.ts";
 import { formatAge } from "../text.ts";
-import { asOf, expired, observationSchema, time, trialSchema } from "./evidence.ts";
+import { asOf, expired, observationSchema, time, trialSchema, verificationHelp, verificationUnavailable } from "./evidence.ts";
 
 export const mergeFactsSchema = z.object({
   state: z.enum(["clean", "conflict", "unknown", "none"]),
@@ -51,6 +51,7 @@ export const mergeShown = (facts: MergeFacts | null | undefined): facts is Merge
 /** On the thread's line: short and quiet when all is well, loud only for a conflict. Null when there is nothing to say. */
 export function mergeLineText(facts: MergeFacts | null | undefined, now = Date.now()): { text: string; tone: "quiet" | "loud"; title: string } | null {
   if (!mergeShown(facts)) return null;
+  if (facts === verificationUnavailable) return { text: `merge not known · ${facts.why}`, tone: "quiet", title: verificationHelp };
   if (facts.observation) facts = asOf(facts, now);
   const into = `into ${baseName(facts)}${facts.clone ? " in the clone's source folder" : ""}`;
   const aside = facts.dirty ? "; uncommitted changes are not in the trial merge" : "";
@@ -76,6 +77,7 @@ export function mergeLineText(facts: MergeFacts | null | undefined, now = Date.n
 /** The context card's section: ahead, behind, the base, the conflicting files, and when it was worked out. Null when there is nothing to say. */
 export function mergeSection(facts: MergeFacts | null | undefined, now: number): CardSection | null {
   if (!mergeShown(facts)) return null;
+  if (facts === verificationUnavailable) return { title: "Trial merge", rows: [{ text: verificationUnavailable.why, detail: verificationHelp }] };
   if (facts.observation) facts = asOf(facts, now);
   const where = facts.clone ? `${baseName(facts)}, in the source folder` : baseName(facts);
   const rows: CardRow[] = [];

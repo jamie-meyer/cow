@@ -674,6 +674,12 @@ The page can still show the last conflict or failed attempt for that
 checkout, marked `stale`. A retry shows earlier attempts only when both
 commits match.
 
+The page uses Web Crypto to check that the answer belongs to the
+thread's checkout. If that check cannot run, the page says
+`checkout verification unavailable` and shows no result. If the server
+and checkout host disagree about the order of two checks, a newer host
+conflict can still show as `stale`. A clean result needs a fresh check.
+
 **When it is worked out.** The page asks for the finished workers it shows,
 every 30 seconds and when the server says an answer changed. cow's server
 looks at one environment at most every 30 seconds, and only while a page or

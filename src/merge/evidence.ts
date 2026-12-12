@@ -40,6 +40,16 @@ export async function matchesCheckout(facts: MergeFacts, scope: string | null): 
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("") === facts.observation!.checkout;
 }
 
+// Page-only placeholder. No part of an unverified answer or digest error
+// goes into the line, card or reader.
+export const verificationUnavailable = {
+  state: "unknown", why: "checkout verification unavailable",
+  branch: null, base: null, head: null, baseTip: null, clone: false,
+  ahead: null, behind: null, dirty: null, conflicts: [], conflictCount: 0,
+  at: 0, checkedAt: 0,
+} satisfies MergeFacts;
+export const verificationHelp = "This page needs Web Crypto to check that the result belongs to this checkout.";
+
 /** A cached result cannot migrate to another pair of tips. */
 export function trialFor(facts: MergeFacts, now = Date.now()): Trial | null {
   const parsed = trialSchema.safeParse(facts.trial);
@@ -122,6 +132,10 @@ const stamp = (ms: number) => new Date(ms).toISOString();
 
 /** A snapshot for cow's local text reader. Only fixed text, IDs of commits and times. */
 export function trialText(facts: MergeFacts | undefined, now: number) {
+  if (facts === verificationUnavailable) {
+    const label = verificationUnavailable.why;
+    return { label, content: `cow trial merge · ${label}\n\n${verificationHelp}` };
+  }
   const trial = facts?.lastTrial && facts.state === "unknown"
     ? staleHistory(facts, now)?.lastTrial
     : facts && trialFor(facts, now);
