@@ -98,10 +98,20 @@ export const askSchema = z.object({
 });
 export type Ask = z.infer<typeof askSchema>;
 
+/** Only for checking and displaying an explicit report recommendation. */
+export const RECOMMENDED_MARKER = /\s*\(recommended\)$/i;
+
 export function reportIssue({ report, options, askedBy, capability }: Pick<Ask, "report" | "options" | "askedBy" | "capability">): string | null {
   if (!report) return null;
   if (capability) return "only ordinary asks take a report";
-  if (report.recommend !== undefined && report.recommend > options.length) return "recommend must name an existing option by number";
+  if (report.recommend !== undefined) {
+    if (report.recommend > options.length) return "recommend must name an existing option by number";
+    const marked = options.flatMap(({ label }, i) => RECOMMENDED_MARKER.test(label) ? [i + 1] : []);
+    if (marked.length > 1) return "multiple options end in (recommended). Keep that marker only on the recommended option.";
+    if (marked.length && marked[0] !== report.recommend) {
+      return `recommend names option ${report.recommend}, but option ${marked[0]} is marked (recommended)`;
+    }
+  }
   if (report.setup && !askedBy) return "only a submitting thread can report its setup";
   return null;
 }

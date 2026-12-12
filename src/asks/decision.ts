@@ -1,6 +1,6 @@
 // Only the open ask's own report and the page's checkout-scoped merge watch.
 // Neither a brief nor the PR card identifies a test run on a checked commit.
-import type { Ask } from "./ask.ts";
+import { type Ask, RECOMMENDED_MARKER } from "./ask.ts";
 import { plain } from "../card.ts";
 import { expired, trialFor, trialText } from "../merge/evidence.ts";
 import { type MergeFacts, asksAboutMerging } from "../merge/text.ts";
@@ -33,7 +33,7 @@ function checkedHead(facts: MergeFacts | undefined, now: number): string | null 
 
 function checkoutGap(head: string | null, tests: Attempts): string {
   if (!head) return "No fresh checkout revision. No confirmed application test.";
-  const scope = !tests.length ? "No test reported."
+  const scope = !tests.length ? "No structured test result attached."
     : tests.some((run) => run.revision === head) ? "Results on this commit are self-reported."
     : tests.every((run) => run.revision) ? "All reported attempts name other commits."
     : "No reported test identifies this commit.";
@@ -47,9 +47,10 @@ export function askDecision(ask: Ask, byThread: Readonly<Record<string, MergeFac
   if (!merging && !report) return null;
   const facts = merging ? byThread[threadId] : undefined;
   const git = merging ? trialText(facts, now) : null;
-  const source = !askedBy ? "Unattributed report" : askedBy === threadId ? "Worker report" : "Report from a thread above this worker";
+  const source = !askedBy ? "Unattributed report" : askedBy === threadId ? "Self-report" : "Report from an ancestor thread";
   const option = report?.recommend && ask.options[report.recommend - 1];
-  const recommendation = option ? `Recommends ${report.recommend} (${option.label})` : null;
+  const label = option ? option.label.replace(RECOMMENDED_MARKER, "") : "";
+  const recommendation = option ? `Recommends ${report.recommend}${label ? ` (${label})` : ""}` : null;
   const tests = report?.tests ?? [];
   const head = checkedHead(facts, now);
   const gap = git ? checkoutGap(head, tests) : null;

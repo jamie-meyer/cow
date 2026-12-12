@@ -1189,8 +1189,12 @@ Pass one inline JSON object of up to 4096 characters. Include at least
 one field and omit anything unknown. Text fields take one nonempty line.
 
 - `recommend` is an existing option number, starting at 1. It never marks
-  an answer. `why`, `reconsider` (what would change the recommendation)
-  and `changed` take up to 200 characters each.
+  an answer. If supplied, only that option's label may end in
+  `(recommended)` (case-insensitive). Cow omits this marker when displaying
+  the recommendation and keeps the original option and answer intact.
+  A label alone never supplies `recommend`.
+- `why`, `reconsider` (what would change the recommendation) and `changed`
+  take up to 200 characters each.
 - `tests` takes 1–6 attempts, oldest first. Give each a `test` name (up to
   80 characters), a `result` of `failed` or `passed` and, if known, the
   full `revision` (40 or 64 lowercase hexadecimal digits).
