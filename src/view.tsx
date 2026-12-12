@@ -24,7 +24,7 @@ import type { MainState, rpcContract } from "../server.ts";
 import { type BriefSheetControl, useBriefSheet } from "./BriefSheet.tsx";
 import { TextPrompt } from "./prompts.tsx";
 import { type QueueModel, type QueueView, pageNotices, queueModel, type Save } from "./queue.ts";
-import { type ViewCursor, VIEW_NAME, VIEW_SAYS, activeEntry, addSave, readSaves, removeSave, saveOf, savesKey, staleEntry, tabTarget, threadOfEntry, writeSaves } from "./queue-page.ts";
+import { type ViewCursor, VIEW_NAME, VIEW_SAYS, activeEntry, addSave, actsOnRow, entryTarget, type EntryTarget, readSaves, removeSave, rowReachable, rowRefusal, saveOf, savesKey, staleEntry, tabTarget, writeSaves } from "./queue-page.ts";
 import { EntryWhy, ExploreRow, QueueTabs } from "./QueueViews.tsx";
 import { type BriefMark, disputeCount, failedText } from "./briefs/review.ts";
 import { useCapSheet } from "./caps/CapSheet.tsx";
@@ -2326,6 +2326,9 @@ function OverviewScreen({
     // An open brief covers the page, and the keys are its own.
     if (sheet.threadId !== null && sheet.onCommand(command)) return;
     if (moveInList({ order, cursor: selected, setCursor }, command)) return;
+    // In a narrower view, a command on the selected row reaches only the entry selected there: never a row behind it.
+    const target = entryTarget(queue, queueView, selected, viewCursor);
+    if (actsOnRow(command) && (!rowReachable(target) || (target.kind === "save" && command.kind === "seen"))) return entryCommand(target, command);
     switch (command.kind) {
       case "recheck":
         // On a line, c shows the capabilities its thread holds; inside a brief it runs the check again.
@@ -2346,9 +2349,6 @@ function OverviewScreen({
         if (pane !== null) scrollChat(() => "end");
         return;
       case "open": {
-        // In a narrower view, a notice or a save Tab went to: Enter opens where it leads.
-        const entry = entryKey("open");
-        if (entry) return entry();
         if (selectedAutomation) return openAutomation(selectedAutomation);
         // What is not started has no chat of its own; its thread's is the nearest thing.
         return openChat(selectedTodo ? selectedTodo.ownerId : selected);
@@ -2398,8 +2398,6 @@ function OverviewScreen({
         return;
       }
       case "seen": {
-        const entry = entryKey("seen");
-        if (entry) return entry();
         if (selectedTodo) return setMessage("that is work not started, not a reply");
         // A decision made outside cow is acknowledged first: it is the newer thing to know.
         if (selectedLine?.derived.outside) return acknowledgeOutside(selectedLine);
@@ -2650,6 +2648,9 @@ function OverviewScreen({
       if (queueView !== "all") followInto(root.querySelector(".cow-side .cow-cur"));
     }
   });
+  // What a command on the selected row would reach: the footer offers a row's verbs only when it reaches one.
+  const rowTarget = entryTarget(queue, queueView, selected, viewCursor);
+  const rowBlocked = !rowReachable(rowTarget);
   const decideKeys = new Set(queue.decide.map((item) => item.key));
   const viewNoticeKeys = new Set(queueView === "all" || queueView === "explore" ? [] : queue[queueView].filter((item) => item.notice !== null).map((item) => item.key));
   /** Whether a notice is drawn in the view showing: every one in All, its own in Decide and Review, none in Explore. */
@@ -2661,43 +2662,49 @@ function OverviewScreen({
     lastEntry.current = null;
     setMessage(view === "all" ? "" : `${VIEW_NAME[view]}: ${VIEW_SAYS[view]} · Tab goes through it · 0 shows All`);
   };
+  /** Select an entry of the view showing, by its identity, with the tree's cursor on its thread when it has one listed. */
+  const selectEntry = (key: string, threadId: string | null) => {
+    if (threadId !== null) setCursor(threadId);
+    setViewCursor({ key, anchor: threadId ?? selected });
+  };
   /** Tab in a narrower view: its next entry, a line's moving the tree's cursor to it. Nothing opens, nothing is marked. */
   const tabInView = (by: 1 | -1) => {
     const target = tabTarget(queue, queueView, activeKey, by, lastEntry.current, canCursor);
     // An empty view says so in its own list, which stays true as entries arrive.
     if (target === null) return setMessage("");
     lastEntry.current = { key: target.key, model: queue };
-    if (target.threadId !== null) {
-      setViewCursor(null);
-      setCursor(target.threadId);
-    } else setViewCursor({ key: target.key, anchor: selected });
+    selectEntry(target.key, target.threadId);
     setMessage("");
   };
-  /** The entry Tab went to that is not a thread's line: what Enter (`open`) or Space (`seen`) does with it, or null to leave the key as it always is. */
-  const entryKey = (kind: "open" | "seen"): (() => void) | null => {
-    // The notice or save Tab went to is gone, or the tree's cursor moved under it by itself: no key falls through to the line behind it.
-    if (staleEntry(queue, queueView, selected, viewCursor)) return () => setMessage("that entry is no longer listed: Tab goes to the next one, or select a line");
-    if (queueView === "all" || activeKey === null || threadOfEntry(queue, activeKey, canCursor) !== null) return null;
-    const save = queue.explore.find((item) => item.key === activeKey);
-    if (save) {
-      const id = save.save.link.kind === "thread" ? save.save.link.threadId : null;
-      if (kind === "seen") return () => setMessage("a save asks nothing of you: S takes it off");
-      return () => (id !== null && threads.some((thread) => thread.id === id) ? openChat(id) : setMessage("its thread is no longer there · S takes the save off"));
+  /**
+   * A command aimed at the selected row while a narrower view's entry is
+   * selected that is not a reachable row: a notice's own Enter and Space, a
+   * save's Enter and S; anything else is refused and says how to get back.
+   */
+  const entryCommand = (target: EntryTarget, command: Command) => {
+    if (target.kind === "notice") {
+      const { notice } = target;
+      if (command.kind === "seen") {
+        if (notice.source === "usage") return ackLimit(notice.id);
+        if (notice.source === "watch") return ackWatch(notice.id);
+        return setMessage("Enter opens where it is acknowledged or decided");
+      }
+      if (command.kind === "open") {
+        if (notice.source === "usage") return setMessage("a usage notice: Space acknowledges it");
+        if (notice.source === "watch" && notice.threadId !== null) return openChat(notice.threadId);
+        const root = rootRef.current;
+        const element = root ? noticeElement(root, target.key) : null;
+        if (element) element.click();
+        return;
+      }
     }
-    const notice = queue.all.find((item) => item.key === activeKey)?.notice;
-    if (!notice) return null;
-    if (kind === "seen") {
-      if (notice.source === "usage") return () => ackLimit(notice.id);
-      if (notice.source === "watch") return () => ackWatch(notice.id);
-      return () => setMessage("Enter opens where it is acknowledged or decided");
+    if (target.kind === "save") {
+      const id = target.save.link.kind === "thread" ? target.save.link.threadId : null;
+      if (command.kind === "save") return takeOffSave(target.save);
+      if (command.kind === "seen") return setMessage("a save asks nothing of you: S takes it off");
+      if (command.kind === "open") return id !== null && threads.some((thread) => thread.id === id) ? openChat(id) : setMessage("its thread is no longer there · S takes the save off");
     }
-    if (notice.source === "usage") return () => setMessage("a usage notice: Space acknowledges it");
-    if (notice.source === "watch" && notice.threadId !== null) return () => openChat(notice.threadId);
-    return () => {
-      const root = rootRef.current;
-      const element = root ? noticeElement(root, activeKey) : null;
-      if (element) element.click();
-    };
+    setMessage(rowRefusal(target));
   };
   /** S: save the selected thread for later, or in Explore the save Tab went to; on a saved thread, take its save off. */
   const saveCommand = () => {
@@ -3167,12 +3174,7 @@ function OverviewScreen({
                           item={item}
                           title={threadId === null ? null : (titles.get(threadId) ?? threads.find((thread) => thread.id === threadId)?.title ?? null)}
                           current={activeKey === item.key}
-                          onSelect={() => {
-                            if (threadId !== null && canCursor(threadId)) {
-                              setViewCursor(null);
-                              setCursor(threadId);
-                            } else setViewCursor({ key: item.key, anchor: selected });
-                          }}
+                          onSelect={() => selectEntry(item.key, threadId !== null && canCursor(threadId) ? threadId : null)}
                           onOpen={known && threadId !== null ? () => openChat(threadId) : null}
                           onRemove={() => takeOffSave(item.save)}
                         />
@@ -3207,7 +3209,7 @@ function OverviewScreen({
                           data-cow-entry={item.key}
                           data-cow-hint=""
                           aria-current={current || undefined}
-                          onClick={() => setCursor(id)}
+                          onClick={() => selectEntry(item.key, id)}
                         >
                           <span className="cow-qn">{item.queueNumber ?? ""}</span>
                           <span className="cow-gl">
@@ -3224,12 +3226,12 @@ function OverviewScreen({
                               current={current}
                               routes={{
                                 chat: () => {
-                                  setCursor(id);
+                                  selectEntry(item.key, id);
                                   openChat(id);
                                 },
                                 answer: () => run({ kind: "verb", verb: "answer" }),
                                 brief: () => {
-                                  setCursor(id);
+                                  selectEntry(item.key, id);
                                   sheet.open(id);
                                 },
                               }}
@@ -3399,54 +3401,68 @@ function OverviewScreen({
           ) : (
             <>
               <span className={hint ? "cow-mode cow-m-hint" : "cow-mode"}>{hint ? "HINT" : "NORMAL"}</span>
-              <span className="cow-noun">{selectedLine?.thread.title ?? selectedTodo?.item.title ?? selectedOutside?.thread.title ?? selectedAutomation?.automation.name ?? (selected === SETTLE_SECTION ? "To settle" : selected === KEPT_SECTION ? "Kept" : selected === AUTOMATIONS_SECTION ? "Automations" : selected === OUTSIDE_SECTION ? "Outside Main" : "")}</span>
-              <span className="cow-sep">▸</span>
-              <span className="cow-verbs">
-                {/* A request for a capability is decided with a: that comes first. */}
-                {capabilityFirst ? verbButton("answer") : null}
-                <Verb keys="⏎" label="open chat" off={selected === null} onRun={() => openChat(selected)} />
-                <Verb keys="I" label="say to it" off={selected === null} onRun={() => startSay(selected)} />
-                {isSection(selected) ? (
-                  <>
-                    <Verb keys="h" label="fold" name="section-fold" off={sectionFolded(folded, selected)} onRun={() => run({ kind: "fold", key: "h" })} />
-                    <Verb keys="l" label="unfold" name="section-unfold" off={!sectionFolded(folded, selected)} onRun={() => run({ kind: "fold", key: "l" })} />
-                  </>
-                ) : selectedTodo ? (
-                  <>
-                    <Verb keys="x" label="remove" name="todo-remove" onRun={() => verbs.removeTodo(selectedTodo)} />
-                    <Verb keys="K" label="up" off={selectedTodo.number === 1} onRun={() => verbs.moveTodo(selectedTodo, -1)} />
-                    <Verb keys="J" label="down" off={selectedTodo.number === selectedTodo.of} onRun={() => verbs.moveTodo(selectedTodo, 1)} />
-                  </>
-                ) : selectedOutside ? (
-                  <>
-                    <Verb keys="A" label="bring under Main" name="bring" onRun={() => verbs.startBring(selectedOutside)} />
-                    {(() => {
-                      const why = outsideArchiveBlocked(selectedOutside, raised.asks.get(selectedOutside.thread.id)?.length ?? 0);
-                      return <Verb keys="e" label="archive" name="archive" off={why !== null} why={why ?? undefined} onRun={() => verbs.startArchiveOutside(selectedOutside)} />;
-                    })()}
-                  </>
-                ) : selectedAutomation ? (
-                  <>
-                    <Verb keys="l" label={selectedAutomation.runs.length === 0 ? "no runs to show" : "its runs"} off={selectedAutomation.runs.length === 0} onRun={() => run({ kind: "fold", key: "l" })} />
-                    <Verb keys="e" label="delete" name="delete" why="delete this automation: y confirms; its past runs stay, and it cannot be undone" onRun={() => verbs.startDeleteAutomation(selectedAutomation)} />
-                  </>
-                ) : (
-                  (["answer", "brief", "park", "resume", "stop", "archive"] as const).filter((verb) => !(capabilityFirst && verb === "answer")).map(verbButton)
-                )}
-                {selectedLine && !selectedTodo && selectedLine !== main && selectedLine.run === undefined ? verbButton("keep") : null}
-                {selectedLine?.derived.reply || selectedLine?.derived.unseen ? (
-                  <Verb keys="␣" label="seen" name="seen" onRun={() => verbs.markSeen(selectedLine, true)} />
-                ) : null}
-                {selectedLine && !selectedTodo && selectedLine.run === undefined && selectedLine.thread.archivedAt === null && selectedLine.derived.state !== "parked" && selectedLine.derived.state !== "kept" ? (
-                  <Verb keys="w" label={selectedLine.derived.wait ? "clear wait" : "waiting on…"} name="wait" onRun={() => verbs.startWait(selectedLine)} />
-                ) : null}
-                {selectedLine && judgedHere(selectedLine) && lineIsWorker(selectedLine) ? (
-                  <Verb keys="o" label={ledger.outcomes.has(selectedLine.thread.id) ? "change outcome" : "outcome"} name="outcome" why="what the worker came to, for the ledger: L shows it" onRun={() => run({ kind: "outcome" })} />
-                ) : null}
-                {lineRows.length > 0 ? (
-                  <Verb keys="." label="more" name="more" why="what other plugins offer for this thread, run by them" onRun={() => run({ kind: "more" })} />
-                ) : null}
-              </span>
+              {rowBlocked ? (
+                <>
+                  <span className="cow-noun" data-cow-entry-noun={rowTarget.kind}>
+                    {rowTarget.kind === "notice" ? "a notice" : rowTarget.kind === "save" ? "a save" : "nothing selected here"}
+                  </span>
+                  <span className="cow-sep">▸</span>
+                  <span className="cow-verbs" data-cow-row-blocked={rowTarget.kind}>
+                    <span>{rowRefusal(rowTarget)}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="cow-noun">{selectedLine?.thread.title ?? selectedTodo?.item.title ?? selectedOutside?.thread.title ?? selectedAutomation?.automation.name ?? (selected === SETTLE_SECTION ? "To settle" : selected === KEPT_SECTION ? "Kept" : selected === AUTOMATIONS_SECTION ? "Automations" : selected === OUTSIDE_SECTION ? "Outside Main" : "")}</span>
+                  <span className="cow-sep">▸</span>
+                  <span className="cow-verbs">
+                    {/* A request for a capability is decided with a: that comes first. */}
+                    {capabilityFirst ? verbButton("answer") : null}
+                    <Verb keys="⏎" label="open chat" off={selected === null} onRun={() => openChat(selected)} />
+                    <Verb keys="I" label="say to it" off={selected === null} onRun={() => startSay(selected)} />
+                    {isSection(selected) ? (
+                      <>
+                        <Verb keys="h" label="fold" name="section-fold" off={sectionFolded(folded, selected)} onRun={() => run({ kind: "fold", key: "h" })} />
+                        <Verb keys="l" label="unfold" name="section-unfold" off={!sectionFolded(folded, selected)} onRun={() => run({ kind: "fold", key: "l" })} />
+                      </>
+                    ) : selectedTodo ? (
+                      <>
+                        <Verb keys="x" label="remove" name="todo-remove" onRun={() => verbs.removeTodo(selectedTodo)} />
+                        <Verb keys="K" label="up" off={selectedTodo.number === 1} onRun={() => verbs.moveTodo(selectedTodo, -1)} />
+                        <Verb keys="J" label="down" off={selectedTodo.number === selectedTodo.of} onRun={() => verbs.moveTodo(selectedTodo, 1)} />
+                      </>
+                    ) : selectedOutside ? (
+                      <>
+                        <Verb keys="A" label="bring under Main" name="bring" onRun={() => verbs.startBring(selectedOutside)} />
+                        {(() => {
+                          const why = outsideArchiveBlocked(selectedOutside, raised.asks.get(selectedOutside.thread.id)?.length ?? 0);
+                          return <Verb keys="e" label="archive" name="archive" off={why !== null} why={why ?? undefined} onRun={() => verbs.startArchiveOutside(selectedOutside)} />;
+                        })()}
+                      </>
+                    ) : selectedAutomation ? (
+                      <>
+                        <Verb keys="l" label={selectedAutomation.runs.length === 0 ? "no runs to show" : "its runs"} off={selectedAutomation.runs.length === 0} onRun={() => run({ kind: "fold", key: "l" })} />
+                        <Verb keys="e" label="delete" name="delete" why="delete this automation: y confirms; its past runs stay, and it cannot be undone" onRun={() => verbs.startDeleteAutomation(selectedAutomation)} />
+                      </>
+                    ) : (
+                      (["answer", "brief", "park", "resume", "stop", "archive"] as const).filter((verb) => !(capabilityFirst && verb === "answer")).map(verbButton)
+                    )}
+                    {selectedLine && !selectedTodo && selectedLine !== main && selectedLine.run === undefined ? verbButton("keep") : null}
+                    {selectedLine?.derived.reply || selectedLine?.derived.unseen ? (
+                      <Verb keys="␣" label="seen" name="seen" onRun={() => verbs.markSeen(selectedLine, true)} />
+                    ) : null}
+                    {selectedLine && !selectedTodo && selectedLine.run === undefined && selectedLine.thread.archivedAt === null && selectedLine.derived.state !== "parked" && selectedLine.derived.state !== "kept" ? (
+                      <Verb keys="w" label={selectedLine.derived.wait ? "clear wait" : "waiting on…"} name="wait" onRun={() => verbs.startWait(selectedLine)} />
+                    ) : null}
+                    {selectedLine && judgedHere(selectedLine) && lineIsWorker(selectedLine) ? (
+                      <Verb keys="o" label={ledger.outcomes.has(selectedLine.thread.id) ? "change outcome" : "outcome"} name="outcome" why="what the worker came to, for the ledger: L shows it" onRun={() => run({ kind: "outcome" })} />
+                    ) : null}
+                    {lineRows.length > 0 ? (
+                      <Verb keys="." label="more" name="more" why="what other plugins offer for this thread, run by them" onRun={() => run({ kind: "more" })} />
+                    ) : null}
+                  </span>
+                </>
+              )}
               <span className="cow-sep">·</span>
               <span className="cow-verbs">
                 <Verb
@@ -3474,7 +3490,7 @@ function OverviewScreen({
                   })()}
                   off={selectedTodo !== null || (selectedLine === null && selectedOutside === null && !(queueView === "explore" && activeKey?.startsWith("save:")))}
                   why="save the thread for later in Explore, with a reason; it changes nothing about the thread"
-                  onRun={saveCommand}
+                  onRun={() => run({ kind: "save" })}
                 />
                 <Verb name="caps" keys="C" why="how many capabilities are in force, and how many notices wait: C opens them" label={`capabilities ${inForce}${caps.notices.length > 0 ? ` · ${caps.notices.length} to acknowledge` : ""}`} onRun={() => run({ kind: "caps" })} />
                 <Verb keys="f" label="hints" onRun={startHints} />

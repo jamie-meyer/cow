@@ -7,7 +7,8 @@
 // seen, acknowledges, answers or opens a chat: moving through a view moves a
 // cursor, and only the keys and clicks the page already has act.
 
-import type { NoticeSource, QueueItem, QueueModel, QueueView, Save } from "./queue.ts";
+import type { Command } from "./keys.ts";
+import type { NoticeRef, NoticeSource, QueueItem, QueueModel, QueueView, Save } from "./queue.ts";
 import { reselect, viewKeys } from "./queue.ts";
 
 /** The key that shows each view. None of them means anything else on the page. */
@@ -27,10 +28,14 @@ export function viewOfKey(key: string): QueueView | null {
   return null;
 }
 
-/** An entry of a narrower view the cursor is on that is not a thread's line: a notice or a save. Held while the tree's cursor stays where it was. */
+/**
+ * The entry of a narrower view the person selected, by Tab or a click: a
+ * line, a notice or a save, by its identity. Selecting a row of the tree
+ * lets it go; so does showing another view.
+ */
 export interface ViewCursor {
   key: string;
-  /** The tree's cursor when it was set: moving that lets it go. */
+  /** The tree's cursor when it was set: the entry's own thread for a line or a listed save, else where it already was. */
   anchor: string | null;
 }
 
@@ -45,14 +50,71 @@ export function activeEntry(model: QueueModel, view: QueueView, selected: string
 }
 
 /**
- * Whether the notice or save Tab went to has gone stale: it is no longer
- * listed in the view, or the tree's cursor moved without the person
- * selecting anything. Enter and Space then act on nothing, rather than on
- * the line that was behind it. Any selection of a row clears the cursor.
+ * What a command aimed at the selected row acts on, in one place for every
+ * key and button. `tree`: the tree's selected row, as always (All, or no
+ * entry of the view selected). `line`, or `save` with its thread listed:
+ * that thread, which the tree's cursor is on. `notice`, or a save whose
+ * thread is not listed: only its own Enter, Space and S. `stale`: the entry
+ * selected is no longer listed in the view, or the tree's cursor moved
+ * under it by itself: nothing, until a row is selected or Tab moves on.
  */
-export function staleEntry(model: QueueModel, view: QueueView, selected: string | null, cursor: ViewCursor | null): boolean {
-  if (view === "all" || cursor === null) return false;
-  return cursor.anchor !== selected || !viewKeys(model, view).includes(cursor.key);
+export type EntryTarget =
+  | { kind: "tree" }
+  | { kind: "stale"; key: string }
+  | { kind: "line"; key: string; threadId: string }
+  | { kind: "notice"; key: string; notice: NoticeRef }
+  | { kind: "save"; key: string; save: Save; threadId: string | null };
+
+export function entryTarget(model: QueueModel, view: QueueView, selected: string | null, cursor: ViewCursor | null): EntryTarget {
+  if (view === "all" || cursor === null) return { kind: "tree" };
+  if (cursor.anchor !== selected || !viewKeys(model, view).includes(cursor.key)) return { kind: "stale", key: cursor.key };
+  const save = model.explore.find((item) => item.key === cursor.key);
+  if (save) {
+    const threadId = save.save.link.kind === "thread" && save.save.link.threadId === selected ? selected : null;
+    return { kind: "save", key: cursor.key, save: save.save, threadId };
+  }
+  const item = model.all.find((each) => each.key === cursor.key) ?? model.review.find((each) => each.key === cursor.key);
+  if (item?.notice) return { kind: "notice", key: cursor.key, notice: item.notice };
+  if (item?.line && item.line.thread.id === selected) return { kind: "line", key: cursor.key, threadId: selected };
+  return { kind: "stale", key: cursor.key };
+}
+
+/** Whether the selected entry has gone stale: see `entryTarget`. */
+export const staleEntry = (model: QueueModel, view: QueueView, selected: string | null, cursor: ViewCursor | null): boolean =>
+  entryTarget(model, view, selected, cursor).kind === "stale";
+
+/** Whether a command acts on the selected row; the rest move, show, undo or open what is not a row's, and always run. */
+export function actsOnRow(command: Command): boolean {
+  switch (command.kind) {
+    case "open":
+    case "seen":
+    case "verb":
+    case "project":
+    case "wait":
+    case "recheck":
+    case "bring":
+    case "more":
+    case "outcome":
+    case "bring-back":
+    case "reorder":
+    case "save":
+      return true;
+    case "say":
+      return command.to === "line";
+    default:
+      return false;
+  }
+}
+
+/** Whether a command on the selected row may reach the tree's selected row. */
+export const rowReachable = (target: EntryTarget): boolean => target.kind === "tree" || target.kind === "line" || (target.kind === "save" && target.threadId !== null);
+
+/** What is said when a command cannot reach a row: what is selected, and how to get back to a line. */
+export function rowRefusal(target: EntryTarget): string {
+  const back = "j or k, a click, or a number selects a line; Tab goes on; 0 shows All";
+  if (target.kind === "stale") return `the entry you selected is no longer listed here · ${back}`;
+  if (target.kind === "notice") return `a notice is selected: Enter opens it, Space acknowledges what Space acknowledges · ${back}`;
+  return `a save whose thread is not listed is selected: Enter opens it, S takes it off · ${back}`;
 }
 
 /** Where Tab goes in a view, and what the tree's cursor follows. */
