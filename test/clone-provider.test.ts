@@ -16,6 +16,10 @@ const resource: CloneResource = {
   helper: "fake", totalMs: 1, warnings: [], setups: 1, workspace: { folder: approved.folder, hash: approved.hash },
 };
 const made = { status: "created", path, resource, reused: false };
+const explicit = {
+  ...resource, path: "/clones/thr_example-2/explicit", branch: "topic/old", workspace: null, setups: 0,
+  source: { ...resource.source, path: "/explicit", branched: false },
+};
 
 interface Registration {
   apiVersion?: number;
@@ -93,15 +97,29 @@ test("v2 uses the approved file before asking for a branch and starts core setup
   }]);
 });
 
+test("v2 sets up the same host path once per create for a fresh explicit clone and a retry", async () => {
+  const { provider, host, events, calls, v1, v2 } = fixture();
+  const context = {
+    ...v2, inputs: { source: "/explicit" },
+    suggestedBranchName: v1.suggestedBranchName, experimental_claimPath: v1.experimental_claimPath,
+  };
+  const clone = { ...explicit, path: "/host/data/clones/env_sample-1/explicit", branch: "topic/new" };
+  for (const reused of [false, true]) {
+    host.reply = () => ({ ...made, path: clone.path, resource: clone, reused });
+    assert.deepEqual(await provider.create(context), { status: "created", path: clone.path, ownsPath: true, resource: clone });
+    assert.deepEqual(events.splice(0), ["branch", "clone_create", `setup ${clone.path}`]);
+    assert.deepEqual(calls.at(-1)?.input, {
+      pathKey: v2.pathKey, branch: "topic/new", workspace: null,
+      inputs: { source: "/explicit", bring: [], exclude: [], readOnly: [], includeSecrets: false },
+    });
+  }
+});
+
 test("v1 relays explicit inputs with the suggested branch and claims even an already completed clone for this key", async () => {
   const { provider, host, events, calls, v1 } = fixture();
-  const previous = {
-    ...resource, path: "/clones/thr_example-2/explicit", branch: "topic/old", workspace: null, setups: 0,
-    source: { ...resource.source, path: "/explicit", branched: false },
-  };
-  host.reply = () => ({ ...made, path: previous.path, resource: previous, reused: true });
-  assert.deepEqual(await provider.create(v1), { status: "created", path: previous.path, ownsPath: true, resource: previous });
-  assert.deepEqual(events, ["clone_create", `claim ${previous.path}`]);
+  host.reply = () => ({ ...made, path: explicit.path, resource: explicit, reused: true });
+  assert.deepEqual(await provider.create(v1), { status: "created", path: explicit.path, ownsPath: true, resource: explicit });
+  assert.deepEqual(events, ["clone_create", `claim ${explicit.path}`]);
   assert.deepEqual(calls[0].input, {
     pathKey: v1.pathKey, branch: "topic/old", workspace: null,
     inputs: { source: "/explicit", bring: [], exclude: [], readOnly: [], includeSecrets: false },
@@ -143,7 +161,28 @@ test("failed setup does not retry with v1, and a v1 claim conflict is still refu
   assert.deepEqual(await provider.create(v1), { status: "failed", message: `${path} is already in use by another environment.` });
 });
 
-test("cancellation while resolving the branch or awaiting the host propagates without setup or cleanup", async () => {
+test("v1 claims and reports a completed clone when cancellation races the successful host reply", async () => {
+  const { provider, controller, host, events, v1 } = fixture();
+  host.reply = () => {
+    controller.abort(new Error("cancelled"));
+    return { ...made, path: explicit.path, resource: explicit };
+  };
+  assert.deepEqual(await provider.create(v1), { status: "created", path: explicit.path, ownsPath: true, resource: explicit });
+  assert.deepEqual(events, ["clone_create", `claim ${explicit.path}`]);
+});
+
+test("v1 still propagates cancellation when the host reports failure", async () => {
+  const { provider, controller, host, events, v1 } = fixture();
+  const reason = new Error("cancelled");
+  host.reply = () => {
+    controller.abort(reason);
+    return { status: "failed", message: "no clone" };
+  };
+  await assert.rejects(provider.create(v1), (error) => error === reason);
+  assert.deepEqual(events, ["clone_create"]);
+});
+
+test("v2 cancellation while resolving the branch or awaiting the host propagates without setup or cleanup", async () => {
   for (const stage of ["branch", "host rejected", "host finished"]) {
     const { provider, controller, host, events, v2 } = fixture();
     const reason = new Error("cancelled");

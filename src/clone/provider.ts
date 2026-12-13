@@ -76,7 +76,9 @@ export function registerCloneProvider(bb: BbPluginApi, workspaces: Pick<Workspac
           { pathKey: context.pathKey, branch, ...source },
           { hostId: context.host.id, signal: context.signal, timeoutMs: CREATE_TIMEOUT_MS },
         );
-        context.signal.throwIfAborted();
+        // If cancellation races a completed v1 clone, still claim it and
+        // report ownership to core. On v2, stop before starting setup.
+        if (v2 || result.status === "failed") context.signal.throwIfAborted();
         if (result.status === "failed") return { status: "failed", message: result.message };
         const resource = cloneResourceSchema.parse(result.resource);
         const total = resource.counts.total;
