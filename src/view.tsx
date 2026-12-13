@@ -131,6 +131,7 @@ import { attachFileClicks, usePanelFiles } from "./reader/trigger.ts";
 import { undoShort } from "./undo.ts";
 import { useVerbs } from "./useVerbs.tsx";
 import { type LedgerBy, LedgerSheet, ledgerKey, nextLedgerBy, useLedger } from "./LedgerSheet.tsx";
+import { useResponsibilities } from "./ResponsibilitiesSheet.tsx";
 import { backConfirmText, heldName, heldReasons, reviewTarget, useWorkspaceSheet, useWorkspaces } from "./workspace/WorkspaceSheet.tsx";
 import type { Judgement } from "./ledger.ts";
 import { type ActionRow, ActionsProbe, MoreCard, type MoreState, RowBadges, useSidebarIndex } from "./OtherPlugins.tsx";
@@ -191,7 +192,7 @@ function useKeyboardHome(rootRef: { current: HTMLElement | null }) {
     /** Focus is on something in the page that takes no typing: the page has the keyboard. */
     const settle = () => {
       const active = document.activeElement;
-      if (!(active instanceof HTMLElement) || active === root || !root.contains(active) || isEditable(active)) return;
+      if (!(active instanceof HTMLElement) || active === root || !root.contains(active) || isEditable(active) || active.closest("[data-cow-responsibilities]")) return;
       home();
     };
     let pressed = false;
@@ -1597,6 +1598,7 @@ function Picker({
 function OverviewScreen({
   overview,
   main,
+  otherMains,
   now,
   truncated,
   parks,
@@ -1623,6 +1625,7 @@ function OverviewScreen({
   stay: (id: string, stays: boolean) => void;
   overview: Overview;
   main: Line;
+  otherMains: ReadonlySet<string>;
   now: number;
   truncated: boolean;
   parks: Parks;
@@ -2082,7 +2085,9 @@ function OverviewScreen({
   /** Whether a line is where o works: under Archived or To settle. */
   const judgedHere = (line: Line): boolean => [...overview.archived, ...overview.settle].some((other) => other.thread.id === line.thread.id);
 
+  const responsibilities = useResponsibilities(main, overview, threads, otherMains, raised.asks);
   const verbs = useVerbs({
+    decisions: responsibilities.decisions,
     conflictOf: (id) => conflictNote(merge[id]),
     sdk,
     overview,
@@ -2140,6 +2145,12 @@ function OverviewScreen({
     stay,
   });
 
+  const inspection = responsibilities.view(verbs, capSteps);
+  const inspectingList = !!inspection?.onKey;
+  useLayoutEffect(() => {
+    // Returning from a decision leaves the list at the same item and scroll position.
+    if (inspectingList) rootRef.current?.querySelector<HTMLElement>(".cow-responsibility[aria-expanded=true]")?.focus({ preventScroll: true });
+  }, [inspectingList]);
   const sheet = useBriefSheet({
     raised,
     conflictOf: (id) => conflictNote(merge[id]),
@@ -2449,6 +2460,8 @@ function OverviewScreen({
         return verbs.startUndo();
       case "help":
         return setHelp(true);
+      case "responsibilities":
+        return responsibilities.show();
       case "ledger":
         setMessage("");
         return setLedgerOpen(true);
@@ -2510,6 +2523,8 @@ function OverviewScreen({
           reader.onKey?.(key, false);
           return true;
         }
+      : inspection?.onKey
+      ? inspection.onKey
       : help
       ? (key) => helpKey(key, () => setHelp(false))
       : ledgerOpen
@@ -2526,6 +2541,10 @@ function OverviewScreen({
         ? (key) => {
             // An ask's proof files are links: f still labels them while its card is open.
             if (key === "f" && verbs.mode === "ASK") return false;
+            if (key === "T" && verbs.mode === "ASK" && !inspection) {
+              responsibilities.show();
+              return true;
+            }
             verbs.onKey?.(key);
             return true;
           }
@@ -2625,7 +2644,7 @@ function OverviewScreen({
   const allLines = [main, ...listed(overview)];
   const card = (id: string) => {
     if (moreOpen !== null && moreOpen.threadId === id) return <MoreCard state={moreOpen} rows={lineRows} onPick={moreKey} />;
-    if (capSteps.origin?.where === "line" && capSteps.origin.threadId === id) return capSteps.node;
+    if (!inspection && capSteps.origin?.where === "line" && capSteps.origin.threadId === id) return capSteps.node;
     if (verbs.card?.threadId === id && verbs.card.askId === undefined) return verbs.card.node;
     if (capsFor !== id) return null;
     const line = allLines.find((other) => other.thread.id === id);
@@ -2811,6 +2830,8 @@ function OverviewScreen({
           ? "hint"
           : reader.mode !== null
             ? reader.mode
+            : inspection
+            ? "responsibilities"
             : sayTo !== null
             ? "say"
             : saving !== null
@@ -2830,7 +2851,7 @@ function OverviewScreen({
     >
       <MergeContext.Provider value={{ facts: merge, open: openTrial }}>
       {selectedLine ? <ActionsProbe key={selectedLine.thread.id} facts={selectedLine.thread} sidebar={sidebarIndex.get(selectedLine.thread.id)} onRows={reportRows} /> : null}
-      <div className="cow-app">
+      <div className="cow-app" inert={responsibilities.open}>
         <header className="cow-head">
           <div
             className={["cow-mainline", onMain ? "cow-cur" : "", pane === main.thread.id ? "cow-open" : ""].join(" ").trim()}
@@ -2877,6 +2898,11 @@ function OverviewScreen({
             <b>{listedCount}</b> {listedCount === 1 ? "thread" : "threads"} · <b>{waiting}</b> waiting
             on you
           </span>
+          <button type="button" className="cow-inspect" data-cow-hint="" aria-label="Responsibilities" title="Responsibilities (T)"
+            disabled={!!capSteps.origin || (verbs.mode !== null && verbs.mode !== "ASK") || !!moreOpen || saving !== null || sayTo !== null || filter !== null}
+            onMouseDown={(event) => event.preventDefault()} onClick={responsibilities.show}>
+            <kbd>T</kbd> <span>Responsibilities</span>
+          </button>
         </header>
         {/* Every notice above the list shares one cap (cow.css), so one more notice never takes more of the list's room. */}
         <div className="cow-notices" data-cow-notices="">
@@ -3531,6 +3557,7 @@ function OverviewScreen({
           )}
         </footer>
       </div>
+      {inspection?.node}
       {sheet.node}
       {capSheet.node}
       {reader.node}
@@ -3759,9 +3786,10 @@ export function CowPage({ subPath }: PluginNavPanelProps) {
   }
   return (
     <OverviewScreen
-      key={overview.main.thread.id}
+      key={JSON.stringify([mains.projectId, overview.main.thread.id])}
       overview={overview}
       main={overview.main}
+      otherMains={mains.otherMains}
       now={now}
       truncated={snapshot.truncated}
       parks={parks}

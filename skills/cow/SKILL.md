@@ -177,7 +177,7 @@ bb cow todo done <thread> <n>
 bb cow todo rm <thread> <n>
 bb cow todo list <thread>
 bb cow automation started <thread> --automation <id or name> [--run <run>] | --clear
-bb cow ask --question <text> [--option <label>[::<detail>]]... [--options-only] [--risk low|medium|high] [--proof <path>]... [--context <text>] [--thread <id>]
+bb cow ask --question <text> [--option <label>[::<detail>]]... [--options-only] [--risk low|medium|high] [--proof <path>]... [--context <text>] [--report <json>] [--thread <id>]
 bb cow ask close <id> --answered <the user's answer>
 bb cow ask withdraw <id>
 bb cow asks [--thread <id>] [--all]
@@ -190,8 +190,13 @@ bb cow cap request --kind dir|command --rule <text> --why <text> [--thread <id>]
 bb cow help
 ```
 
-Every command takes `--json` and `--help`. A refused command exits non-zero
+The commands above take `--json` and `--help`. A refused command exits non-zero
 and says why; with `--json` the error is `{"ok": false, "error": {...}}`.
+
+**Optional report from Main.** If the user opts in and you are this project’s
+registered Main, `bb cow responsibilities --snapshot-stdin` takes one JSON
+line as described in [Standing responsibilities](../../docs/reference.md#standing-responsibilities).
+Submit only on request. Never publish automatically. The report grants no authority.
 
 ### `bb cow status`
 

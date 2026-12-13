@@ -506,6 +506,51 @@ parent.
 - Main's heading has actions too; an Outside Main line, an automation's row
   and an item not yet started have none.
 
+## Standing responsibilities
+
+Press **T** or click **Responsibilities** in the header to see what Main
+reported it looks after. Move with j and k or the arrows, or click a title.
+Press r to read the latest report and Esc or q to return. The list adds
+nothing to the queue. Opening it starts nothing and marks nothing read.
+An assignment records an agreement. Only the thread itself can show live
+activity. Pausing future work leaves the current item in view.
+
+Reporting is optional. Nothing discovers work in a checkout, publishes a
+report or updates one automatically. Only the registered Main of the current
+bb project can submit one. For example, from that Main, substitute its
+thread ID and the Unix time in milliseconds when the facts were collected
+in this fictional report before sending it.
+
+```sh
+printf '%s' '{"version":1,"mainId":"thr_editor","generatedAt":1700000000000,"complete":true,"items":[{"id":"editing","title":"Editing","paused":true,"queued":1,"next":"Article on rain","current":{"state":"review","item":"Article on tides"},"outcome":"Published the field guide"}]}' | bb cow responsibilities --snapshot-stdin
+```
+
+Send one JSON line up to 16,384 UTF-8 bytes. Use the five top-level fields
+shown above. Set `complete` to false for partial coverage. Only a complete
+empty list reports that nothing is being looked after. Include up to 40
+items, each with a unique stable `id` (1–64 ASCII letters, digits, hyphens
+or underscores), `title`, boolean `paused` and integer `queued` from 0 to 9999.
+Optional fields are `goal` (current agreement), `future` (preferences for
+future items), `next` (first waiting item, only with a positive count),
+`outcome` and `current`. Text takes 1–200 UTF-16 units after trimming, on
+one line without controls or bidi formatting. Omit absent fields. Extra
+fields and nulls are rejected.
+
+Current work requires `item` and `state` (`assigned` or `review`). Only a
+review can include `recommendation`, `askId` and the original owning
+`threadId` (only with `askId`). Enter opens the original decision only for
+an exact, unique open ask from that owner in this Main’s project and tree.
+Otherwise check with Main. Return to any open answer first. The usual
+confirmation and signing rules apply. A report grants no authority.
+
+Cow keeps just the latest report per project in server memory. Each
+replacement needs a strictly newer collection time, never in the future.
+Replacing Main or restarting the plugin discards it. A window showing a
+different Main cannot retrieve it. If the collection time is ahead of the
+page’s clock, Cow warns you and withholds decision links. Check the clock
+and refresh. After 24 hours the report is marked stale and its decision
+links disappear.
+
 ## The context card
 
 bb's own thread view has a context card: what bb and other plugins know
@@ -2700,6 +2745,7 @@ agent and stop no other.
 
 | Method | What it does | Meant for an agent? | What an agent calling it could hide from you or change |
 | --- | --- | --- | --- |
+| `responsibilities_read` | reads the latest [standing responsibilities](#standing-responsibilities) report for the project and its registered Main | for the page when you open or refresh the view | nothing. Reading leaves the report and queue unchanged |
 | `main_state`, `notes_list`, `asks_list`, `brief_get`, `brief_marks`, `caps_state`, `caps_log`, `keys_state`, `automations_read`, `card_read`, `merge_read`, `ledger_read`, `watch_read`, `place_state` | read: the open offers to take a place and the places taken, the recorded Mains, cow's notes on threads (parks, archive reasons, dismissals, what is next, work not started, replies seen, project marks, waits, keeps), asks, briefs, capabilities, the log, the keys, bb's automations, a thread's context card, merge-readiness (it may start the read-only git commands of [Merge-readiness](#merge-readiness), at most once per environment every 30 seconds), the ledger, the caps and stuck-check marks and notices | yes: `bb cow status`, `asks`, `brief show`, `caps`, `ledger` read the same | nothing. They change nothing |
 | `signed` | carries out one of your actions when the call is signed by an enrolled key | no | nothing without a signature: an unsigned or forged call is refused and changes nothing |
 | `key_enrol` | presents a key. With none enrolled it is enrolled; otherwise it becomes a request | no, but any caller can | on a cow with no key enrolled, it becomes the enrolled key, and your page then says in red that it is not: see "If something else enrolled first". Otherwise it adds a request to your queue under a name of its choosing, at most 8 at a time, and can do nothing until you approve it |
@@ -2729,6 +2775,7 @@ seen, dismissing a refusal and marking a brief as read were three more.
 | Command | What it does | What an agent running it could hide from you or change |
 | --- | --- | --- |
 | `status`, `asks`, `brief show`, `caps`, `caps log`, `todo list`, `help` | read | nothing |
+| `responsibilities --snapshot-stdin` | the project’s registered Main can explicitly submit a one-time report when you opt in | replaces the previous report in memory, so omitted items disappear from the view. It grants no authority and changes nothing in the queue |
 | `ask` | raises an ask for the caller's thread or one under it | adds to your queue. It hides nothing |
 | `ask withdraw <id>` | takes an open ask out of your queue, unanswered | **the ask leaves your queue.** Run in a thread, a notice in the queue says which thread withdrew it and its question until you acknowledge it, and the log keeps it; `bb cow asks --all` lists it as withdrawn. Meant for the thread that asked and the threads above it; a caller that names nobody can withdraw any ask, and leaves no trace |
 | `ask close <id> --answered <text>` | closes an ask as answered in chat, recording the answer the caller says it was given | the same, with the caller's account of your answer kept on the ask. Run in a thread when you have not sent that thread a message since it asked, a notice says so, with the answer it claims, until you acknowledge it, and the log keeps it. Closing one from the page as you is the signed `ask_close` |

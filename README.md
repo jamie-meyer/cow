@@ -502,6 +502,7 @@ says why, and what to press instead. `?` shows this map on the page.
 
 | Key | Does |
 | --- | --- |
+| `T` | inspect Main’s report of standing responsibilities. j k move, Enter opens a matched decision, r refreshes, Esc closes |
 | `j` `k` | next, previous line (arrows work too); the heading, Main, is the line above the first |
 | `gg` `G` | the heading, the last line |
 | `h` `l` | fold, unfold a group, or the To settle, Kept, Automations and Outside Main sections on their headings, or an automation's runs on its row; on a member, h goes to its group's head or its section's heading, and on a run to its automation (left, right arrows too) |
