@@ -1,7 +1,7 @@
 // The copy-on-write workspace as a bb environment provider. The server side
 // only relays: the cloning and removing happen in cow's host entry, on the
 // machine the thread runs on.
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import type { BbPluginApi, PluginEnvironmentProviderDeclaration } from "@get-bb/plugin-sdk";
 import { Refusal } from "../kv.ts";
 import type { Workspaces } from "../workspace/service.ts";
 import { cloneHostContract, cloneResourceSchema, providerInputsSchema } from "./contract.ts";
@@ -16,7 +16,7 @@ export const cloneProviderId = (pluginId: string) => `${pluginId}-clone`;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The thread a clone's path key is for (bb's keys start with its id), and its title, for the held notice. */
+/** A thread label for the held notice only when bb used a thread key. */
 async function threadLabel(bb: BbPluginApi, pathKey: string): Promise<{ threadId: string | null; title: string | null }> {
   const threadId = /^(thr_[A-Za-z0-9]+)(?:-\d+)?$/.exec(pathKey)?.[1] ?? null;
   if (threadId === null) return { threadId, title: null };
@@ -29,38 +29,54 @@ async function threadLabel(bb: BbPluginApi, pathKey: string): Promise<{ threadId
   }
 }
 
+// The pinned SDK describes v1. Its registration ignores apiVersion and
+// passes the v1 context. Both versions identify the clone by pathKey.
+type V1Create = Parameters<PluginEnvironmentProviderDeclaration["create"]>[0];
+type V2Create = Pick<V1Create, "host" | "inputs" | "pathKey" | "report" | "signal"> & {
+  branchName(): Promise<string>;
+  setup(path: string): Promise<void>;
+};
+
 export function registerCloneProvider(bb: BbPluginApi, workspaces: Pick<Workspaces, "folderOf" | "approvedFor" | "forRemoval" | "noteHeld">): void {
   const host = bb.hosts.experimental_client({ contract: cloneHostContract });
-  bb.experimental_environments.register({
+  const provider = {
+    apiVersion: 2,
     id: cloneProviderId(bb.pluginId),
     displayName: "Copy-on-write workspace",
     description: "Clone a workspace folder and the repositories it needs with APFS copy-on-write (macOS only).",
     icon: "Copy",
     inputs: providerInputsSchema,
-    async create(context) {
+    async create(context: V1Create | V2Create) {
       context.report.step("Cloning the workspace (copy-on-write)");
       try {
+        context.signal.throwIfAborted();
         const parsed = providerInputsSchema.parse(context.inputs);
-        let call;
+        let source;
         if ("workspace" in parsed) {
           // Only what the person approved: the repositories, read-only paths, excludes and commands come from cow's storage, not from the inputs.
           let approved;
           try {
             approved = await workspaces.approvedFor(await workspaces.folderOf(parsed.workspace));
           } catch (cause) {
+            if (context.signal.aborted) throw cause;
             if (cause instanceof Refusal) return { status: "failed", message: `${cause.message}${cause.hint ? ` ${cause.hint}` : ""}` };
             throw cause;
           }
           context.report.log(`From the approved workspace file of ${approved.folder} (${approved.hash.slice(0, 12)}).`);
-          call = { pathKey: context.pathKey, branch: context.suggestedBranchName, inputs: null, workspace: { approved, pick: parsed.bring ?? null } };
+          source = { inputs: null, workspace: { approved, pick: parsed.bring ?? null } };
         } else {
-          call = { pathKey: context.pathKey, branch: context.suggestedBranchName, inputs: parsed, workspace: null };
+          source = { inputs: parsed, workspace: null };
         }
+        context.signal.throwIfAborted();
+        const v2 = "branchName" in context;
+        const branch = v2 ? await context.branchName() : context.suggestedBranchName;
+        context.signal.throwIfAborted();
         const result = await host.call(
           "clone_create",
-          call,
+          { pathKey: context.pathKey, branch, ...source },
           { hostId: context.host.id, signal: context.signal, timeoutMs: CREATE_TIMEOUT_MS },
         );
+        context.signal.throwIfAborted();
         if (result.status === "failed") return { status: "failed", message: result.message };
         const resource = cloneResourceSchema.parse(result.resource);
         const total = resource.counts.total;
@@ -69,7 +85,11 @@ export function registerCloneProvider(bb: BbPluginApi, workspaces: Pick<Workspac
         );
         for (const warning of resource.warnings) context.report.log(`Warning: ${warning}`);
         if (resource.setups > 0) context.report.log(`Ran ${resource.setups} setup command(s).`);
-        if (!(await context.experimental_claimPath(result.path))) {
+        // Only the host knows the path for this key. Claim it after all
+        // other work, so core starts setup on exactly the path we return.
+        if (v2) {
+          await context.setup(result.path);
+        } else if (!(await context.experimental_claimPath(result.path))) {
           return { status: "failed", message: `${result.path} is already in use by another environment.` };
         }
         return {
@@ -114,5 +134,6 @@ export function registerCloneProvider(bb: BbPluginApi, workspaces: Pick<Workspac
         return { status: "failed", message: message(error) };
       }
     },
-  });
+  } satisfies PluginEnvironmentProviderDeclaration & { apiVersion: 2 };
+  bb.experimental_environments.register(provider);
 }
