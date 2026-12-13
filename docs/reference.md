@@ -546,8 +546,10 @@ confirmation and signing rules apply. A report grants no authority.
 Cow keeps just the latest report per project in server memory. Each
 replacement needs a strictly newer collection time, never in the future.
 Replacing Main or restarting the plugin discards it. A window showing a
-different Main cannot retrieve it. After 24 hours the report is marked
-stale and its decision links disappear.
+different Main cannot retrieve it. If the collection time is ahead of the
+page’s clock, Cow warns you and withholds decision links. Check the clock
+and refresh. After 24 hours the report is marked stale and its decision
+links disappear.
 
 ## The context card
 
@@ -2743,6 +2745,7 @@ agent and stop no other.
 
 | Method | What it does | Meant for an agent? | What an agent calling it could hide from you or change |
 | --- | --- | --- | --- |
+| `responsibilities_read` | reads the latest [standing responsibilities](#standing-responsibilities) report for the project and its registered Main | for the page when you open or refresh the view | nothing. Reading leaves the report and queue unchanged |
 | `main_state`, `notes_list`, `asks_list`, `brief_get`, `brief_marks`, `caps_state`, `caps_log`, `keys_state`, `automations_read`, `card_read`, `merge_read`, `ledger_read`, `watch_read`, `place_state` | read: the open offers to take a place and the places taken, the recorded Mains, cow's notes on threads (parks, archive reasons, dismissals, what is next, work not started, replies seen, project marks, waits, keeps), asks, briefs, capabilities, the log, the keys, bb's automations, a thread's context card, merge-readiness (it may start the read-only git commands of [Merge-readiness](#merge-readiness), at most once per environment every 30 seconds), the ledger, the caps and stuck-check marks and notices | yes: `bb cow status`, `asks`, `brief show`, `caps`, `ledger` read the same | nothing. They change nothing |
 | `signed` | carries out one of your actions when the call is signed by an enrolled key | no | nothing without a signature: an unsigned or forged call is refused and changes nothing |
 | `key_enrol` | presents a key. With none enrolled it is enrolled; otherwise it becomes a request | no, but any caller can | on a cow with no key enrolled, it becomes the enrolled key, and your page then says in red that it is not: see "If something else enrolled first". Otherwise it adds a request to your queue under a name of its choosing, at most 8 at a time, and can do nothing until you approve it |
@@ -2772,6 +2775,7 @@ seen, dismissing a refusal and marking a brief as read were three more.
 | Command | What it does | What an agent running it could hide from you or change |
 | --- | --- | --- |
 | `status`, `asks`, `brief show`, `caps`, `caps log`, `todo list`, `help` | read | nothing |
+| `responsibilities --snapshot-stdin` | the project’s registered Main can explicitly submit a one-time report when you opt in | replaces the previous report in memory, so omitted items disappear from the view. It grants no authority and changes nothing in the queue |
 | `ask` | raises an ask for the caller's thread or one under it | adds to your queue. It hides nothing |
 | `ask withdraw <id>` | takes an open ask out of your queue, unanswered | **the ask leaves your queue.** Run in a thread, a notice in the queue says which thread withdrew it and its question until you acknowledge it, and the log keeps it; `bb cow asks --all` lists it as withdrawn. Meant for the thread that asked and the threads above it; a caller that names nobody can withdraw any ask, and leaves no trace |
 | `ask close <id> --answered <text>` | closes an ask as answered in chat, recording the answer the caller says it was given | the same, with the caller's account of your answer kept on the ask. Run in a thread when you have not sent that thread a message since it asked, a notice says so, with the answer it claims, until you acknowledge it, and the log keeps it. Closing one from the page as you is the signed `ask_close` |

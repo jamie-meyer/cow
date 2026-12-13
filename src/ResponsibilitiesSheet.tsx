@@ -15,6 +15,7 @@ const notices = {
   loading: "Reading Main’s report…",
   unavailable: "No report available for this Main.",
   malformed: "Malformed report. Ask Main to check its snapshot.",
+  ahead: "The report time is ahead of this page’s clock. Decision links are unavailable. Check the clock and refresh.",
   failed: "Could not read the report. Try refreshing.",
 };
 
@@ -56,7 +57,8 @@ export function useResponsibilities(
       if (request.current !== attempt) return;
       if (value === null) return setResult("unavailable");
       const checked = responsibilitySchema.safeParse(value);
-      if (!checked.success || checked.data.mainId !== mainId || checked.data.generatedAt > clockNow()) return setResult("malformed");
+      if (!checked.success || checked.data.mainId !== mainId) return setResult("malformed");
+      if (checked.data.generatedAt > clockNow()) return setResult("ahead");
       setResult(checked.data);
       select((before) => before ?? checked.data.items[0]?.id ?? null);
     }, () => {
@@ -139,7 +141,7 @@ export function useResponsibilities(
             {card ? <button type="button" onClick={() => (steps.onKey ?? verbs.onKey)?.("Escape")}>Esc · Back</button> : <>
               <span>Reported by Main · {main.thread.title}</span>
               {report && <span role="status">
-                {age < 60_000 ? "just now" : `${formatAge(age)} ago`}
+                {age < 0 ? <strong>{notices.ahead}</strong> : age < 60_000 ? "just now" : `${formatAge(age)} ago`}
                 {stale && <strong> · Stale</strong>}
                 {!report.complete && <strong> · Incomplete</strong>}
               </span>}

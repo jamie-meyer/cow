@@ -246,7 +246,7 @@ export function useVerbs(host: VerbHost): Verbs {
   const askGone = modal?.kind === "ask" && !modal.sending && currentAsk === null;
   useEffect(() => {
     if (!askGone || modal?.kind !== "ask") return;
-    const next = modal.single || host.decisions ? null : (openAsks[0] ?? null);
+    const next = modal.single ? null : (openAsks[0] ?? null);
     if (next) setModal({ ...modal, askId: next.id, draft: emptyAskDraft, note: "that ask is no longer open; this is the next one" });
     else close(modal.sent.length > 0 ? modal.sent[modal.sent.length - 1] : "that ask is no longer open: it was withdrawn or answered");
     // eslint-disable-next-line react-hooks/exhaustive-deps

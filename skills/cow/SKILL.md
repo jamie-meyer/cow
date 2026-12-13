@@ -190,8 +190,13 @@ bb cow cap request --kind dir|command --rule <text> --why <text> [--thread <id>]
 bb cow help
 ```
 
-Every command takes `--json` and `--help`. A refused command exits non-zero
+The commands above take `--json` and `--help`. A refused command exits non-zero
 and says why; with `--json` the error is `{"ok": false, "error": {...}}`.
+
+**Optional report from Main.** If the user opts in and you are this project’s
+registered Main, `bb cow responsibilities --snapshot-stdin` takes one JSON
+line as described in [Standing responsibilities](../../docs/reference.md#standing-responsibilities).
+Submit only on request. Never publish automatically. The report grants no authority.
 
 ### `bb cow status`
 
