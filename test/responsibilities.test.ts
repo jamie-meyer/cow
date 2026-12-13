@@ -132,6 +132,79 @@ test("per-project memory, no cross-Main reads, no resurrection after replacement
   assert.equal(await setup().reports.read(books), null);
 });
 
+// Stall just the next state lookup. Later operations can complete first,
+// and every lookup sees the same mutable selection map.
+function delayedReports() {
+  const selected = { ...mains };
+  let delay: Promise<void> | undefined;
+  const reports = createResponsibilities(async () => {
+    const wait = delay;
+    delay = undefined;
+    await wait;
+    return { ...state, mains: selected };
+  }, () => NOW);
+  function pause() {
+    let resume!: () => void;
+    delay = new Promise<void>((resolve) => { resume = resolve; });
+    return resume;
+  }
+  function choose(project: keyof typeof selected, id: string) {
+    selected[project] = id;
+    reports.changed(selected);
+  }
+  return { reports, pause, choose };
+}
+
+test("changing another project's Main leaves a pending read intact", async () => {
+  const { reports, pause, choose } = delayedReports();
+  assert.ok(await reports.submit(raw, context));
+  const resume = pause();
+  const read = reports.read(scope);
+  choose("proj_books", "thr_publisher");
+  resume();
+  assert.deepEqual(await read, report);
+});
+
+test("changing another project's Main leaves a pending newer submission intact", async () => {
+  const { reports, pause, choose } = delayedReports();
+  assert.ok(await reports.submit(raw, context));
+  const newer = { ...report, generatedAt: NOW, items: [] };
+  const resume = pause();
+  const submit = reports.submit(JSON.stringify(newer), context);
+  choose("proj_books", "thr_publisher");
+  resume();
+  assert.equal(await submit, true);
+  assert.deepEqual(await reports.read(scope), newer);
+});
+
+test("changing Main away and back invalidates pending work even before the first report", async () => {
+  const { reports, pause, choose } = delayedReports();
+  const resumeRead = pause();
+  const read = reports.read(scope);
+  const resumeSubmit = pause();
+  const submit = reports.submit(raw, context);
+  choose(projectId, "thr_publisher");
+  choose(projectId, mainId);
+  const replacement = { ...report, generatedAt: NOW - 2, items: [] };
+  assert.ok(await reports.submit(JSON.stringify(replacement), context));
+  resumeRead();
+  resumeSubmit();
+  assert.equal(await read, null);
+  assert.equal(await submit, false);
+  assert.deepEqual(await reports.read(scope), replacement);
+});
+
+test("a concurrent submission compares timestamps when it finishes checking Main", async () => {
+  const { reports, pause } = delayedReports();
+  const resume = pause();
+  const older = reports.submit(raw, context);
+  const newer = { ...report, generatedAt: NOW, items: [] };
+  assert.ok(await reports.submit(JSON.stringify(newer), context));
+  resume();
+  assert.equal(await older, false);
+  assert.deepEqual(await reports.read(scope), newer);
+});
+
 test("delayed, older, equal-time conflicting and future snapshots cannot revive a decision", async () => {
   const { reports } = setup();
   const latest = { ...report, generatedAt: NOW, items: [] };
