@@ -77,7 +77,7 @@ type Modal =
   /** Keeping it: a few words of the person's, or none. */
   | { kind: "keep-words"; threadId: string; value: string; error: string }
   | ({ kind: "answer" } & AnswerState)
-  | ({ kind: "ask" } & AskState)
+  | ({ kind: "ask"; original?: Ask } & AskState)
   | ({ kind: "blocked" } & BlockedState)
   /** An offer to take a place, or a move that stopped part-way: 1 and 2 answer. */
   | { kind: "place"; threadId: string; mark: PlaceMark; sending: boolean; note: string };
@@ -97,6 +97,8 @@ export interface VerbHost {
   parks: Parks;
   /** Open asks and briefs, and the calls that answer and read them. */
   raised: RaisedData;
+  /** Present only while inspecting Main's report. */
+  decisions: ReadonlyMap<string, Ask> | null;
   /** Open a thread's brief over the page. */
   openBrief: (threadId: string) => void;
   /** Capabilities: bb's permission requests are answered through here, so cow knows which decisions were made on its page. */
@@ -138,6 +140,7 @@ export interface Verbs {
   start: (verb: Verb) => void;
   /** Open the ask card for one ask, wherever its thread's line is. */
   startAsk: (threadId: string, askId: string) => void;
+  startDecision: (ask: Ask) => void;
   startUndo: () => void;
   /** Mark the line's reply as seen. Quietly when the person opened or answered it; `u` takes back only a marking they asked for. */
   markSeen: (line: Line, asked: boolean) => void;
@@ -165,7 +168,7 @@ export interface Verbs {
   /** The status line's content while a prompt is open. */
   footer: ReactNode | null;
   /** The question card, and the thread whose line it belongs under; `askId` when it answers one ask alone. */
-  card: { threadId: string; askId?: string; node: ReactNode } | null;
+  card: { threadId: string; askId?: string; fromReport?: boolean; node: ReactNode } | null;
 }
 
 const errorText = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
@@ -221,7 +224,11 @@ export function useVerbs(host: VerbHost): Verbs {
 
   // An ask with nothing to choose from goes straight to its text field, and
   // a high-risk answer to the field for its word.
-  const openAsks = modal?.kind === "ask" ? (host.raised.asks.get(modal.threadId) ?? []) : [];
+  const original = modal?.kind === "ask" ? modal.original : undefined;
+  const match = original && host.decisions?.get(original.id);
+  const openAsks = original
+    ? match && match.threadId === original.threadId && match.createdAt === original.createdAt ? [match] : []
+    : modal?.kind === "ask" ? (host.raised.asks.get(modal.threadId) ?? []) : [];
   const currentAsk = modal?.kind === "ask" ? (openAsks.find((ask) => ask.id === modal.askId) ?? null) : null;
   // The person has messaged the thread since it asked: the ask may be answered in chat already.
   const askMessaged = modal?.kind === "ask" && currentAsk !== null && (lineOf(modal.threadId)?.derived.asksMessaged?.includes(currentAsk.id) ?? false);
@@ -239,7 +246,7 @@ export function useVerbs(host: VerbHost): Verbs {
   const askGone = modal?.kind === "ask" && !modal.sending && currentAsk === null;
   useEffect(() => {
     if (!askGone || modal?.kind !== "ask") return;
-    const next = modal.single ? null : (openAsks[0] ?? null);
+    const next = modal.single || host.decisions ? null : (openAsks[0] ?? null);
     if (next) setModal({ ...modal, askId: next.id, draft: emptyAskDraft, note: "that ask is no longer open; this is the next one" });
     else close(modal.sent.length > 0 ? modal.sent[modal.sent.length - 1] : "that ask is no longer open: it was withdrawn or answered");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -754,9 +761,12 @@ export function useVerbs(host: VerbHost): Verbs {
       );
   };
 
-  const startAsk = (threadId: string, askId: string, single = true) => {
+  const startAsk = (threadId: string, askId: string, single = true, original?: Ask) => {
     say("");
-    setModal({ kind: "ask", threadId, askId, draft: emptyAskDraft, sending: false, note: "", sent: [], single });
+    setModal({ kind: "ask", threadId, askId, draft: emptyAskDraft, sending: false, note: "", sent: [], single, original });
+  };
+  const startDecision = (ask: Ask) => {
+    if (modalRef.current === null) startAsk(ask.threadId, ask.id, true, ask);
   };
 
   /** The steps that make a capability, from what a thread asked for; saving them answers its ask. */
@@ -931,7 +941,7 @@ export function useVerbs(host: VerbHost): Verbs {
   // ---- the open prompt --------------------------------------------------
 
   const confirmPage = (args: { mode: string; threadId: string; label: string; cancelled: string; run: () => void }) => setModal({ kind: "confirm", ...args });
-  const common = { start, startAsk, startUndo, markSeen, toggleProject, startWait, startBring, confirmPage, startArchiveOutside, startOutcome, startDeleteAutomation, removeTodo, moveTodo, undoable };
+  const common = { start, startAsk, startDecision, startUndo, markSeen, toggleProject, startWait, startBring, confirmPage, startArchiveOutside, startOutcome, startDeleteAutomation, removeTodo, moveTodo, undoable };
   if (modal === null) {
     return { mode: null, ...common, onKey: null, footer: null, card: null };
   }
@@ -1059,6 +1069,7 @@ export function useVerbs(host: VerbHost): Verbs {
       card: {
         threadId: modal.threadId,
         ...(modal.single ? { askId: modal.askId } : {}),
+        fromReport: !!original,
         node: (
           <AskCard
             state={modal}

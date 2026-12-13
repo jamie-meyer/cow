@@ -177,7 +177,7 @@ bb cow todo done <thread> <n>
 bb cow todo rm <thread> <n>
 bb cow todo list <thread>
 bb cow automation started <thread> --automation <id or name> [--run <run>] | --clear
-bb cow ask --question <text> [--option <label>[::<detail>]]... [--options-only] [--risk low|medium|high] [--proof <path>]... [--context <text>] [--thread <id>]
+bb cow ask --question <text> [--option <label>[::<detail>]]... [--options-only] [--risk low|medium|high] [--proof <path>]... [--context <text>] [--report <json>] [--thread <id>]
 bb cow ask close <id> --answered <the user's answer>
 bb cow ask withdraw <id>
 bb cow asks [--thread <id>] [--all]

@@ -506,6 +506,49 @@ parent.
 - Main's heading has actions too; an Outside Main line, an automation's row
   and an item not yet started have none.
 
+## Standing responsibilities
+
+Press **T** or click **Responsibilities** in the header to see what Main
+reported it looks after. Move with j and k or the arrows, or click a title.
+Press r to read the latest report and Esc or q to return. The list adds
+nothing to the queue. Opening it starts nothing and marks nothing read.
+An assignment records an agreement. Only the thread itself can show live
+activity. Pausing future work leaves the current item in view.
+
+Reporting is optional. Nothing discovers work in a checkout, publishes a
+report or updates one automatically. Only the registered Main of the current
+bb project can submit one. For example, from that Main, substitute its
+thread ID and the Unix time in milliseconds when the facts were collected
+in this fictional report before sending it.
+
+```sh
+printf '%s' '{"version":1,"mainId":"thr_editor","generatedAt":1700000000000,"complete":true,"items":[{"id":"editing","title":"Editing","paused":true,"queued":1,"next":"Article on rain","current":{"state":"review","item":"Article on tides"},"outcome":"Published the field guide"}]}' | bb cow responsibilities --snapshot-stdin
+```
+
+Send one JSON line up to 16,384 UTF-8 bytes. Use the five top-level fields
+shown above. Set `complete` to false for partial coverage. Only a complete
+empty list reports that nothing is being looked after. Include up to 40
+items, each with a unique stable `id` (1–64 ASCII letters, digits, hyphens
+or underscores), `title`, boolean `paused` and integer `queued` from 0 to 9999.
+Optional fields are `goal` (current agreement), `future` (preferences for
+future items), `next` (first waiting item, only with a positive count),
+`outcome` and `current`. Text takes 1–200 UTF-16 units after trimming, on
+one line without controls or bidi formatting. Omit absent fields. Extra
+fields and nulls are rejected.
+
+Current work requires `item` and `state` (`assigned` or `review`). Only a
+review can include `recommendation`, `askId` and the original owning
+`threadId` (only with `askId`). Enter opens the original decision only for
+an exact, unique open ask from that owner in this Main’s project and tree.
+Otherwise check with Main. Return to any open answer first. The usual
+confirmation and signing rules apply. A report grants no authority.
+
+Cow keeps just the latest report per project in server memory. Each
+replacement needs a strictly newer collection time, never in the future.
+Replacing Main or restarting the plugin discards it. A window showing a
+different Main cannot retrieve it. After 24 hours the report is marked
+stale and its decision links disappear.
+
 ## The context card
 
 bb's own thread view has a context card: what bb and other plugins know

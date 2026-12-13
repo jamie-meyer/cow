@@ -23,7 +23,9 @@ import { registerWorkspaces, workspaceCommands } from "./src/workspace/backend.t
 import { createLogStore } from "./src/caps/logstore.ts";
 import { registerSigning, sha256Hex } from "./src/signing/backend.ts";
 import { capCommands } from "./src/caps/cli.ts";
-import { automationRunCommands, cowCli } from "./src/cli.ts";
+import { automationRunCommands, cowCli, responsibilityCommands } from "./src/cli.ts";
+import { createResponsibilities } from "./src/responsibilities-backend.ts";
+import { responsibilitySchema, responsibilityScope } from "./src/responsibilities.ts";
 import { createWorkerRules, createWorkerStore, readRules } from "./src/worker-rules.ts";
 import { createLeadRules, createLeadStore, createRules, isProjectBrief } from "./src/lead-rules.ts";
 import { isWorkerBrief } from "./src/worker-rules.ts";
@@ -63,6 +65,7 @@ export type MainState = z.infer<typeof mainStateSchema>;
  */
 export const rpcContract = defineRpcContract({
   main_state: { input: z.null(), output: mainStateSchema },
+  responsibilities_read: { input: responsibilityScope, output: responsibilitySchema.nullable() },
   /** cow's notes on these threads; threads without one are left out. */
   notes_list: {
     input: z.object({ threadIds: z.array(id).max(MAX_NOTE_LIST) }),
@@ -168,6 +171,7 @@ export default async function plugin(bb: BbPluginApi) {
     const stored = mainStateSchema.safeParse(await bb.storage.kv.get(STATE_KEY));
     return stored.success ? stored.data : { mains: {}, currentProjectId: null };
   }
+  const responsibilities = createResponsibilities(readState);
 
   // Worker rules: a thread whose first message begins with the line WORKER BRIEF is given rules/worker.md
   // as part of its instructions. Recognised when that message is dispatched; it gives text and enforces nothing.
@@ -386,6 +390,7 @@ export default async function plugin(bb: BbPluginApi) {
           : { mains: { ...others, [projectId]: threadId }, currentProjectId: projectId };
       // Nothing is published: each window keeps the Main chosen in it.
       await bb.storage.kv.set(STATE_KEY, next);
+      responsibilities.changed(next.mains);
       leadStore.setMains(Object.values(next.mains));
       return next;
   };
@@ -430,6 +435,7 @@ export default async function plugin(bb: BbPluginApi) {
     usage_read: ({ fresh }) => limits.report(fresh === true),
     watch_read: () => watch.report(),
     main_state: () => readState(),
+    responsibilities_read: responsibilities.read,
     ledger_read: ({ days }) => actions.ledger(days),
     spend_read: ({ mainId, month }) => ledgers.spend(mainId, month),
     notes_list: ({ threadIds }) => actions.notes(threadIds),
@@ -484,7 +490,10 @@ export default async function plugin(bb: BbPluginApi) {
     }, forgetDeleted: (remove) => ledgers.forgetDeleted(remove), usage: () => limits.report(true), watchMarks: async () => (await watch.check()).marks, mergeFacts: async (ids) => {
       const found = await merge.settled(ids, MERGE_WAIT_MS);
       return Object.fromEntries(Object.entries(found).map(([threadId, facts]) => [threadId, statusMerge(facts)]));
-    }, workerRules: rules.worker, leadRules: rules.lead, noLeadRules: rules.whyNotLead }, attention, { ...capCommands(caps, attention.asks, titleOf), ...workspaceCommands(workspaces), ...automationRunCommands(startedStore) }, capabilityNames, bb.pluginId),
+    }, workerRules: rules.worker, leadRules: rules.lead, noLeadRules: rules.whyNotLead }, attention, {
+      ...capCommands(caps, attention.asks, titleOf), ...workspaceCommands(workspaces), ...automationRunCommands(startedStore),
+      ...responsibilityCommands(responsibilities),
+    }, capabilityNames, bb.pluginId),
   );
 
   // What cow keeps about a thread goes when bb deletes the thread; what was

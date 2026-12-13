@@ -53,6 +53,7 @@ export type Command =
   | { kind: "outcome" }
   /** Open the ledger sheet. */
   | { kind: "ledger" }
+  | { kind: "responsibilities" }
   /** Open the workspaces sheet. */
   | { kind: "workspaces" }
   /** Bring the selected clone thread's work back to its sources. */
@@ -67,6 +68,7 @@ export const KEY_GROUPS: readonly { title: string; keys: readonly { keys: string
   {
     title: "Moving around",
     keys: [
+      { keys: "T", does: "inspect Main’s report of standing responsibilities. j k move, Enter opens a matched decision, r refreshes, Esc closes" },
       { keys: "j k", does: "next, previous line (arrows work too); the heading, Main, is the line above the first" },
       { keys: "gg G", does: "the heading, the last line" },
       { keys: "h l", does: "fold, unfold a group, or the To settle, Kept, Automations and Outside Main sections on their headings, or an automation's runs on its row; on a member, h goes to its group's head or its section's heading, and on a run to its automation (left, right arrows too)" },
@@ -253,6 +255,8 @@ export class KeyReader {
         return { kind: "outcome" };
       case "L":
         return { kind: "ledger" };
+      case "T":
+        return { kind: "responsibilities" };
       case "W":
         return { kind: "workspaces" };
       case "B":

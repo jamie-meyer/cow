@@ -2,7 +2,8 @@
 // agent that cleans up after the threads it started; these commands let it
 // leave the same notes the page does, under the same rules.
 
-import { PluginCliError, cliCommand, defineCli } from "@get-bb/plugin-sdk";
+import { type PluginCliRegistration, PluginCliError, cliCommand, defineCli } from "@get-bb/plugin-sdk";
+import type { createResponsibilities } from "./responsibilities-backend.ts";
 import { type Actions, CowError, MAX_REASON } from "./actions.ts";
 import { type Attention, attend, attentionCommands, elsewhereText } from "./raised-cli.ts";
 import { pickUpText } from "./park.ts";
@@ -473,6 +474,21 @@ export function automationRunCommands(store: Pick<StartedStore, "record" | "clea
   };
 }
 
+export function responsibilityCommands(reports: ReturnType<typeof createResponsibilities>) {
+  return {
+    responsibilities: cliCommand({
+      summary: "Record a one-line snapshot of standing responsibilities from this project's Main",
+      options: {
+        snapshot: { type: "string", required: true, stdin: true, description: "Use --snapshot-stdin for one version 1 JSON object, up to 16384 UTF-8 bytes" },
+      },
+      async run({ options }, ctx) {
+        const recorded = await reports.submit(options.snapshot, ctx).catch(() => false);
+        return recorded ? { exitCode: 0, stdout: "Recorded Main's report in memory.\n" } : { exitCode: 1 };
+      },
+    }),
+  };
+}
+
 export function cowCli<Extra extends Record<string, ReturnType<typeof cliCommand>> = Record<never, never>>(
   actions: CliActions,
   attention?: Attention,
@@ -481,8 +497,8 @@ export function cowCli<Extra extends Record<string, ReturnType<typeof cliCommand
   capabilityNames?: (threadIds: readonly string[]) => Promise<ReadonlyMap<string, readonly string[]>>,
   /** The command's name: `bb cow …`. A copy installed under another id answers to that id. */
   name = "cow",
-) {
-  return defineCli({
+): PluginCliRegistration {
+  const cli = defineCli({
     name,
     summary: "🐄 cow's notes on threads: park, resume, archive with a reason, what is next, who it waits on, and the overview",
     commands: {
@@ -608,4 +624,15 @@ export function cowCli<Extra extends Record<string, ReturnType<typeof cliCommand
       ...(extra ?? {}),
     },
   });
+  return {
+    ...cli,
+    async run(argv, ctx) {
+      const result = await cli.run(argv, ctx);
+      // The SDK can quote unexpected arguments even before a handler runs.
+      if (result.exitCode !== 0 && argv[argv[0] === "help" ? 1 : 0] === "responsibilities") {
+        return { exitCode: 1, stderr: "Report not recorded. Use responsibilities --snapshot-stdin from the registered Main with a valid, newer snapshot.\n" };
+      }
+      return result;
+    },
+  };
 }
