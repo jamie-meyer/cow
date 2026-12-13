@@ -118,6 +118,19 @@ idle and keeps its place. Everything else is a worker: it does a job, reports
 to the thread that started it, and reads done: it waits under To settle for
 you to decide what becomes of it. Each window keeps its own Main.
 
+**Standing responsibilities.** Press `T` or click **Responsibilities** in
+the header to see what Main reports as assigned, under review or waiting.
+Reporting is optional. Only the project's registered Main can
+[submit a report](docs/reference.md#standing-responsibilities) with
+`bb cow responsibilities --snapshot-stdin`. cow never scans for work to
+include. The report grants no authority and leaves your queue unchanged.
+
+For an item under review, `Enter` opens the original decision only if the
+ask ID uniquely identifies an open ask and its owner matches the reported
+thread in Main's project and tree. Return to any open answer first. At
+24 hours from collection, cow marks the report stale and hides decision
+links. You can still read the report.
+
 **Lines and states.** A line shows a state mark, time in that state, the
 thread's name, what it is doing or waiting on, and the next move.
 
@@ -1204,8 +1217,15 @@ signed, method by method" in [docs/reference.md](docs/reference.md).
 
 ## Limits, and what cow rests on
 
-**What we checked.** For cow 0.2.39 we ran the unit tests, checked the
-types and built the plugin locally with bb 0.52.0. We checked the ask
+**What we checked.** For cow 0.2.40 we ran the unit tests, checked the
+types and built the plugin locally with bb 0.52.0. We checked the
+Responsibilities view at narrow and wide widths in isolated Chromium
+with simulated bb data. Checks in a disposable checkout used simulated
+clone provider callbacks. We did not test standard input through the
+live bb CLI or launch a clone in bb.
+
+For cow 0.2.39 we ran the unit tests, checked the types and built the
+plugin locally with bb 0.52.0. We checked the ask
 card at narrow and wide widths in isolated Chromium with simulated bb
 data. For 0.2.38 we also ran unit tests, type checks, a local build and
 isolated Chromium checks with simulated bb data.

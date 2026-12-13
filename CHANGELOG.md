@@ -4,6 +4,24 @@ What changed for someone who uses cow. Versions are tags in this repository:
 `v0.2.1` is the commit `bb plugin install` gives you for a range that allows
 0.2.1.
 
+## 0.2.40
+
+Press `T` or click **Responsibilities** in the header to see what Main
+looks after. Only the project's registered Main can submit this optional
+report. cow discovers no work automatically. The report grants no
+authority and leaves your queue unchanged.
+
+For an item under review, `Enter` opens the original decision only when
+the ask ID and its owner match a single open ask in Main's project and
+thread tree. At 24 hours the report stays visible, marked stale, and
+cow hides the decision links.
+
+Copy-on-write workspaces now use bb's environment provider API v2.
+On v2, bb supplies the branch name and `setup(path)` claims the clone
+folder and starts bb's setup. When bb supplies a v1 context, cow still
+uses the suggested branch name and claims the folder with
+`experimental_claimPath`.
+
 ## 0.2.39
 
 An agent can add an optional report to one question with `bb cow ask --report`.
